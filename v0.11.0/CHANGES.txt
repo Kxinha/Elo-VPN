@@ -1,0 +1,5 @@
+Share your screen at 15, 30, 60 or 120 frames per second, in 720p, 1080p or the native size.
+Fast and large pictures use more cores of the processor, so 1080p at 120 frames per second and 4K at 60 fit on a good PC. A slower PC sends fewer frames, without getting late.
+Windows 11 24H2 no longer holds the sharing at 60 frames per second, and Elo keeps its pace behind a game or minimized.
+The picture starts sharper when many frames per second are chosen.
+The dialog to share the screen on Windows fits the screen of a small notebook.
