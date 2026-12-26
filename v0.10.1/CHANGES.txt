@@ -1,0 +1,4 @@
+The settings are now in three tabs, General, Network and About. The window is half as tall and fits the screen of a small notebook.
+About shows the version, who makes Elo, and links to GitHub, GitLab, the source code and the page to report a problem.
+A dot on About tells when a new version is available.
+The main window and the chat open shorter on small screens.
