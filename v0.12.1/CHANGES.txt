@@ -1,0 +1,2 @@
+Help friends connect is now on from the start, also after this update. When two of your friends cannot connect directly, your PC can join them. What passes is encrypted from one to the other, you cannot read it, and it uses your Internet only while they need you. To turn it off, open Settings, Network.
+A question mark beside that option explains why it helps, how Elo works with it, and what it means for your security.
