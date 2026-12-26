@@ -1,0 +1,7 @@
+Share your screen or a single program with a friend, with sound, on Windows and Linux with Wayland. Open the chat and click the screen beside the phone. Both PCs need Elo 0.10.0.
+The friend decides whether to watch. The picture goes straight to that PC through the encrypted tunnel, and its quality follows the connection.
+The sound of a shared screen leaves your call out, so nobody hears their own voice back.
+Sounds for new messages and for calls, made and received, from recordings of real instruments. Turn them off in Settings.
+A double click on a friend opens the chat. The address is still in the right click menu.
+The dot of a friend who is online is green.
+On Windows, Elo connects again by itself when the system takes its network card away right after the start, as can happen during an update.
