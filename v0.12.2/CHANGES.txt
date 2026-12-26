@@ -1,0 +1,2 @@
+The icon in the tray says more: a green dot while Elo is connected, a small green phone while you are in a call, and a red dot while you are sharing your screen. The text that appears over it says the same, and how many friends are online.
+The rings of the icon no longer turn into two filled circles in the panels of GNOME, Cinnamon and others that draw it in their own color.
