@@ -1,0 +1,5 @@
+Invitations are encrypted. Your friend sends you the code of their Elo, and the invitation you make with it opens only there. Pasted anywhere else, also in an AI, it shows no IP address, no port and no name.
+The code of each Elo is new every time the app opens, and is never saved.
+The request to get in goes to the owner by itself. The reply code only appears when it does not arrive in 15 seconds.
+The owner sees the name and the photo of who asks before accepting. Pasting a reply code no longer lets anybody in without that.
+Who is already in a network stays connected, and nothing has to be done again. To invite somebody, both PCs need Elo 0.13.0. Invitations and replies made by an older version no longer let anybody into your networks.
