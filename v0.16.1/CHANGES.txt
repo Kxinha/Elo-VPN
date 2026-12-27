@@ -1,0 +1,3 @@
+Windows: when the antivirus stops a new version, Elo says so, and not that the download did not finish. Your Elo goes on working as it was.
+Windows: Elo downloads new versions by itself, without starting curl.exe in the background, which looked suspicious to antivirus programs. It also uses the proxy of Windows now.
+Windows: if the antivirus takes a file away in the middle of an update, the installer notices it and puts the version you had back, whole.
