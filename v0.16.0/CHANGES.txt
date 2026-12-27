@@ -1,0 +1,8 @@
+One screen at a time. When several are open, the arrow at the edge of the chat leaves only the one you chose, large, without the chat and the others. Click it again and everything comes back. The button Only this screen, on the picture, puts away just the other screens.
+A screen that you put away is silent. In a group it also stops using the Internet until you bring it back, when the friend who shows it has 0.16.0 too.
+Paste a screenshot or a copied picture into any chat with Ctrl+V, with a friend or in a group. It waits above the text, with an X to take it out, and goes when you press Enter. Files copied in the file manager wait there too.
+Change what you share without stopping: the size, the frames per second, the sound, and also the screen or window itself. Click Change, beside Stop. Who watches has nothing to do, also with an older Elo.
+On Windows you can share a whole screen with the sound of only one program, such as the game.
+Fixed on Windows: the sound of a shared screen was almost silent during a call in Discord, and too low with headphones that work as 7.1 or 5.1.
+Fixed on Windows: SteelSeries Sonar, Voicemeeter and others like them brought the voices of the call into the shared sound. They stay out of it now.
+Fixed: a still screen shared with a group ended when a friend with a slow connection got the lighter picture.
