@@ -1,0 +1,7 @@
+Several people can show their screens at the same time in a group. Each one has its own Watch button, so nothing starts by itself and nobody spends upload on who is not watching. Watch up to 8 at once.
+Shared screens open inside the window of the chat, beside the messages, and no longer in a window of their own. Click one to make it large, click twice for the whole screen, and hide the chat when you want more room.
+In a chat with one friend, both of you can show your screens at the same time, side by side in the same window.
+A sound and a notice with the name when somebody joins the group call you are in. The chat of the group writes it down too.
+A sound and a notice when a friend comes online. Who was already online when you connected is not announced, and neither is a friend whose connection only dropped for a moment.
+The settings have a new tab, Alerts, with a switch for each of these and for the sounds of messages and calls.
+Everybody needs Elo 0.14.0 to show their screens at the same time. A friend with an older version sees one of them.
