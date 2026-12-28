@@ -1,0 +1,4 @@
+Fixed: a friend with an older Elo could still be used as a relay without having accepted, when one of the two PCs at the ends also had an older version. Elo now refuses that.
+The limit of the relay is there to be used: with 10 Mbit/s set, about half of it was reached before. It is never passed.
+Open a port in the router has its question mark too, with what it does, what it needs and whether it is safe.
+The explanation of the relay also says that Elo comes back to it sooner when it was in use and dropped.
