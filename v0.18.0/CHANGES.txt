@@ -1,0 +1,7 @@
+Voice calls can take the noise of a fan or an air conditioner out of your microphone. Turn on Reduce the noise around me in the audio settings of the call. It is off from the start, and your friends need no new version.
+Choose how much of your connection a shared screen may take: Light, Balanced or Full, before you start or while you share, and set a limit for the upload beside it. Full is the default and works as before. Balanced and Light leave room for games and calls.
+Settings, General says whether your router opened a port for Elo, and why not. You can turn that off.
+The port in the router closes when you disconnect or close Elo. It used to stay open for up to an hour, and for ever in some routers.
+Fixed: Elo said that the router opened a port also when another router, such as the one of the provider, was still in the way.
+Fixed: some routers refused to renew the port, because Elo asked with a new key each time.
+JumperLuko wrote most of these changes. Thank you!
