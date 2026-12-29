@@ -1,0 +1,1 @@
+An accepted friend can now finish joining with just two PCs. If the automatic connection stalls, copy a confirmation code and send it to your friend. Elo checks the owner's public UDP port again and both PCs retry. This option needs the update on both PCs. Existing bridge codes still work.
