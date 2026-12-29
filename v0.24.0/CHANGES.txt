@@ -1,0 +1,2 @@
+Voice messages are gone from the chat. Elo is for talking live, and the calls do that. If a friend still on 0.23.0 sends one, it arrives as an ordinary sound file that you accept and play.
+The correction from 0.23.0 stays: a damaged sound or video in the chat does not close the window.
