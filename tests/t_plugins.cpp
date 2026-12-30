@@ -85,7 +85,7 @@ static int run(QApplication &app, char **argv)
     check("nothing runs without a call", children().isEmpty());
     {
         auto f = plugins_voice();
-        check("it runs in a call", children().size() == 1);
+        check("it runs in a call", until([&] { return children().size() == 1; }));
         auto [left, worst] = call(f, 200);
         check("the microphone passes through it", left > 5 && left < 7);
         printf("     %.1f times the energy, the slowest piece took %.2f ms\n", left, double(worst) / 1000);

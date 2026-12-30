@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.2
+
+- A shared screen and remote access keep a good picture on a connection that loses packets, such as a poor Wi-Fi. In our test, with one packet in a hundred lost, the picture got about 2 of the 17 Mbit/s that it asked for. Now it gets all of them, and arrives in time.
+- Only the PC that shows its screen needs this version, and only on Linux. Most distributions have what it uses, which is called BBR. Without it, and on Windows, all works as before.
+
 ## 0.25.1
 
 - Fixed: Elo could stop answering when you opened it again from the menu, the icon or a notice while one of its dialogs was open, such as Settings or the one that lets a friend use your PC. On Linux with Wayland the dialog went away or stayed behind the other programs. Now it comes to the front with its window.

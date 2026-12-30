@@ -4325,6 +4325,17 @@ static int client_main(int argc, char **argv)
     }
     return bad;
 }
+#ifndef _WIN32
+/* The picture of a shared screen goes over TCP, and the window wants BBR for it
+ * (Steady, in screen_ui.h). Any program may choose it once the kernel has it, and
+ * the kernel brings it when it is asked by who has the permission of this
+ * service. Where there is none nothing changes. */
+static void bring_bbr(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s >= 0) setsockopt(s, IPPROTO_TCP, TCP_CONGESTION, "bbr", 3), close(s);
+}
+#endif
 #ifdef _WIN32
 int elo_main(int argc, char **argv)
 {
@@ -4376,7 +4387,7 @@ int main(int argc, char **argv)
     sigemptyset(&ss), sigaddset(&ss, SIGTERM), sigaddset(&ss, SIGINT), sigaddset(&ss, SIGCHLD), sigaddset(&ss, SIGPIPE);
     sigprocmask(SIG_BLOCK, &ss, 0);
     sigfd = signalfd(-1, &ss, SFD_CLOEXEC | SFD_NONBLOCK);
-    load_state();
+    load_state(), bring_bbr();
     lsock = listen_socket();
     struct sockaddr_nl nl = {.nl_family = AF_NETLINK, .nl_groups = RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR | RTMGRP_IPV4_ROUTE | RTMGRP_IPV6_ROUTE};
     nlmon = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);

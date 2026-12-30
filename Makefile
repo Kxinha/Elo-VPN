@@ -160,7 +160,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
 	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast losing chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
 clean:
 	rm -rf build
 .PHONY: all check clean

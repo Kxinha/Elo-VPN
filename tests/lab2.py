@@ -1112,20 +1112,45 @@ def part_talk():
     os.symlink(f'{d}/bob/got', f'{d}/ana/got')
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
-def part_screen(narrow=False, fast=False, prog='/t_screen', roles=('bob', 'ana'), before=None):
+def part_screen(narrow=False, fast=0, prog='/t_screen', roles=('bob', 'ana'), before=None, meanwhile=None):
     # one shows the screen, the other watches it and reads how late it is
     up(); before and before(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
     if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
         for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
     for s, who in zip('ba', roles):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}{prog} {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else f"FAST={fast}" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}{prog} {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    if meanwhile: meanwhile(q)
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('screen window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 def part_slow(): part_screen(True)
 def part_remote(): part_screen(prog='/t_remote')
 def part_alone(): # nobody is at the PC of Ana, and she trusts Bob
     part_screen(prog='/t_remote', roles=('guest', 'hidden'), before=lambda: elo('a', 'trust', pr('a', 'Bob')['id'], '3'))
-def part_fast(): part_screen(fast=True)
+def part_fast(): part_screen(fast=1)
+def part_losing():
+    # a fast connection where one packet in a hundred gets lost, as over a poor Wi-Fi: the usual TCP
+    # leaves a tenth of the picture there. Only where the kernel has BBR, which the service of an Elo
+    # that runs in this PC brings (part bbr)
+    if 'bbr' not in open('/proc/sys/net/ipv4/tcp_available_congestion_control').read().split(): return print('INFO this kernel has no BBR now: open Elo once, or modprobe tcp_bbr')
+    seen = []
+    def lose():
+        for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 100mbit delay 15ms loss 1% limit 2000')
+    def look(q): # at the connection of the picture, which sends the most, ten times a second
+        while all(p.poll() is None for p in q):
+            all_ = [(int(m[1]), l) for l in ns('pa', 'ss -tinH state established', ok=False).split('\n') if (m := re.search(r'bytes_sent:(\d+)', l))]
+            if all_ and max(all_)[0] > 200000: seen.append((time.time(), *max(all_)))
+            time.sleep(.1)
+    part_screen(fast=60, before=lose, meanwhile=look)
+    late = [x for x in seen if x[0] > seen[-1][0] - 4] if seen else []
+    rate = (late[-1][1] - late[0][1]) * 8 / 1e6 / (late[-1][0] - late[0][0]) if len(late) > 5 else 0
+    result('a connection that loses packets keeps the picture', rate > 10, f'{rate:.1f} of 17.5 Mbit/s')
+    long = seen[-1][0] - seen[0][0] if seen else 0; still = sum(bool(re.search(r'cwnd_gain:1\b(?!\.)', l)) for _, _, l in seen)
+    result('and never stands still to measure', long > 10.5 and all(' bbr ' in l for _, _, l in seen) and not still, f'{long:.0f}s, {still} times' + ('' if seen and ' bbr ' in seen[-1][2] else ', not BBR'))
+def part_bbr():
+    # needs the real root: the kernel brings it only for who may change the network of the whole PC
+    have = lambda: 'bbr' in open('/proc/sys/net/ipv4/tcp_allowed_congestion_control').read().split()
+    sh('modprobe -r tcp_bbr', ok=False); was = have(); topo({}, {}); start('a'); ready('a')
+    result('the service brings BBR, and every program may use it', have(), 'it was there already' if was else 'it was not there')
 def part_moved():
     # a new local address: the router keeps the old port for the old one, so
     # this PC gets another public port and the friend still calls the old one

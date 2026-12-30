@@ -140,14 +140,16 @@ int main(int argc, char **argv)
     auto said = [&](const QString &t) { for (const ItemP &i : c.all[id]) if (!i->mine && i->text == t) return true; return false; };
     auto shot = [&](QWidget *x, const char *n) { if (qEnvironmentVariableIsSet("ELO_SCREEN_SHOT")) x->grab().save(qEnvironmentVariable("ELO_SCREEN_SHOT") + "/" + n + ".png"); };
     Capture::Want want;
-    want.fps = quick_ ? 120 : 30, want.sound = "*";
-    if (ana && quick_) { // 1080p at 120 fps, for as long as the friend measures
+    const int speed = !quick_ ? 30 : qEnvironmentVariableIntValue("FAST") > 1 ? qEnvironmentVariableIntValue("FAST") : 120; // FAST=1 is 120
+    const QByteArray speeds = QByteArray::number(speed);
+    want.fps = speed, want.sound = "*";
+    if (ana && quick_) { // 1080p, for as long as the friend measures
         c.share(id, want, 1080);
-        OK("offered at 120 fps", until([&] { return is("wait"); }));
+        OK("offered at " + speeds + " fps", until([&] { return is("wait"); }));
         OK("live", until([&] { return is("going") && c.mine && c.mine->job->kbit > 0; }, 15000));
         until([&] { return said("measured"); }, 40000);
         int fps = c.mine ? c.mine->job->rate.load() : 0;
-        OK("120 pictures a second go out", fps >= 108, QString("%1 fps, %2 kbit/s, %3 x %4").arg(fps).arg(c.mine ? c.mine->job->kbit.load() : 0).arg(c.mine ? c.mine->job->w.load() : 0).arg(c.mine ? c.mine->job->h.load() : 0));
+        OK(speeds + " pictures a second go out", fps >= speed * 9 / 10, QString("%1 fps, %2 kbit/s, %3 x %4").arg(fps).arg(c.mine ? c.mine->job->kbit.load() : 0).arg(c.mine ? c.mine->job->w.load() : 0).arg(c.mine ? c.mine->job->h.load() : 0));
         k->live->findChild<QPushButton *>("halt")->click(), until([&] { return !alive; });
         return bad;
     }
@@ -294,7 +296,7 @@ int main(int argc, char **argv)
         alone(), measure(9000); // the picture gets better step by step
         auto l = measure(3000);
         int fps = view() ? view()->j->rate.load() : 0;
-        OK("120 pictures a second arrive", fps >= 108, QString("%1 fps").arg(fps));
+        OK(speeds + " pictures a second arrive", fps >= speed * 9 / 10, QString("%1 fps").arg(fps));
         OK("and in time", l.size() > 50 && l[l.size() / 2] < 80, l.isEmpty() ? QString() : QString("half under %1 ms, 9 of 10 under %2 ms").arg(l[l.size() / 2]).arg(l[l.size() * 9 / 10]));
         say("measured"), until([&] { return !view(); }, 8000);
         return bad;

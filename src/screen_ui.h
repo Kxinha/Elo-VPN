@@ -187,6 +187,27 @@ public:
         j->tell(j);
     }
 };
+// How TCP takes a lost packet. The usual way slows down for each one, as if the
+// connection was full: with one lost in a hundred, as over a poor Wi-Fi, a tenth
+// of the picture was left. BBR goes by how fast the answers come. But every ten
+// seconds it stands still for a quarter of one to measure the way again, which
+// is seen; it does not when it begins anew before that. The service brings it
+// (elod.c); without it, and on Windows, all stays as the system has it.
+class Steady {
+#ifdef Q_OS_LINUX
+    const int fd;
+    bool bbr;
+    qint64 since = ticks();
+    bool be(const char *how) { return !::setsockopt(fd, IPPROTO_TCP, TCP_CONGESTION, how, socklen_t(strlen(how))); }
+public:
+    explicit Steady(int s) : fd(s), bbr(be("bbr")) {}
+    void look() { if (bbr && ticks() - since > 8000) bbr = be("reno") && be("bbr"), since = ticks(); } // through another one: the same again changes nothing
+#else
+public:
+    explicit Steady(int) {}
+    void look() {}
+#endif
+};
 static constexpr int Slice = 16384, Silence = 15000, PictureMost = 8 << 20, PointerMost = 128;
 
 // What goes out: sound first, then the picture in slices, so that a large one
@@ -211,7 +232,9 @@ public:
 #ifdef Q_OS_WIN
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); // the sound goes through here, also while a game takes the whole processor
 #endif
+        Steady steady(fd);
         while (!j.stop && !dead) {
+            steady.look();
             QByteArray out;
             {
                 std::unique_lock<std::mutex> l(lock);
