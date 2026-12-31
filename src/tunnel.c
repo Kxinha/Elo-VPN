@@ -442,6 +442,15 @@ int nl_wg_peer(int i, const uint8_t pub[32], const struct ep *e, uint32_t allowe
     mutex_unlock(&big);
     return p ? 0 : -ENOMEM;
 }
+int nl_wg_peer_new(int i, const uint8_t pub[32], const uint8_t psk[32])
+{
+    int r = nl_wg_peer(i, pub, 0, 0, 0);
+    mutex_lock(&big);
+    struct wg_peer *p = wg_find(pub);
+    if (p) memcpy(p->psk, psk, 32);
+    mutex_unlock(&big);
+    return r;
+}
 int nl_wg_peer_del(int i, const uint8_t pub[32])
 {
     (void)i;

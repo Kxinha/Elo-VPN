@@ -10,6 +10,7 @@ mkdir -p "$WINWORK"
 WINWORK=$(realpath "$WINWORK")
 WINVMS=$(realpath -e "$WINVMS")
 if [ -n "${WINSETUP:-}" ]; then WINSETUP=$(realpath -e "$WINSETUP"); fi
+if [ -n "${WINFRIEND:-}" ]; then WINFRIEND=$(realpath -e "$WINFRIEND"); fi
 kind=$1
 build=$(realpath -e "$2")
 shift 2

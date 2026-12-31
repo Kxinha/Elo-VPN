@@ -322,8 +322,7 @@ static struct wg_peer *on_first(const uint8_t *m, const struct ep *from, int64_t
     kdf(ck, 0, 0, ck, s, 32);
     if (dh(s, p->e, p->pub)) goto bad;
     kdf(ck, 0, 0, ck, s, 32);
-    static const uint8_t no_psk[32];
-    kdf(ck, s, k, ck, no_psk, 32);
+    kdf(ck, s, k, ck, p->psk, 32);
     mix(h, s, 32), lock(a + 44, k, h, 0, 0);
     add_macs(p, a, 60, now);
     memcpy(p->ck, ck, 32), keys_from(p, 0, now);
@@ -348,8 +347,7 @@ static struct wg_peer *on_second(const uint8_t *m, const struct ep *from, int64_
     kdf(ck, 0, 0, ck, s, 32);
     if (dh(s, key, m + 12)) goto bad;
     kdf(ck, 0, 0, ck, s, 32);
-    static const uint8_t no_psk[32];
-    kdf(ck, s, k, ck, no_psk, 32);
+    kdf(ck, s, k, ck, p->psk, 32);
     mix(h, s, 32);
     if (unlock(none, k, h, m + 44, 0)) goto bad;
     memcpy(p->ck, ck, 32), p->h_theirs = get32(m + 4), p->ep = *from;

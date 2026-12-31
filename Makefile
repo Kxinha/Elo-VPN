@@ -74,15 +74,34 @@ build/elo-media: src/media.c src/media.h build/media/lib/libavcodec.a
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
-build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/update_key.h vendor/monocypher.h
+build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/pass.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
 USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c src/owner.c vendor/monocypher.c vendor/monocypher-ed25519.c
 USER_FLAGS ?= -O2
-build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
+build/elod-user: $(USER) src/pass.h src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
+# The one of the packages: it has a pass, here 7 (see src/pass.h). And the next version of it, with a pass of its own.
+# Their updates are signed with a key that only exists for these tests, and a network that has to close waits 6 seconds.
+TEST_KEY = 49f0ee9a177e08517101dcdee207ac3feddf2c1dd557528460bceef4abf06a46
+OFFICIAL = -DELO_PASS=7 -DELO_UPDATE_KEY='"$(TEST_KEY)"' -DCLOSES=6000 -DLOOKS=86400000
+build/elod-pass: build/elod
+	$(CC) $(SVC_CFLAGS) $(OFFICIAL) -o $@ $(SVC) -pie
+build/elod-pass-user: build/elod-user
+	$(CC) -D_GNU_SOURCE -DUSER_NET $(OFFICIAL) -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
+build/elod-next: build/elod
+	$(CC) $(SVC_CFLAGS) $(OFFICIAL) -UELO_PASS -DELO_PASS=8 -DELO_VERSION='"9.9.9"' -o $@ $(SVC) -pie
+# one that somebody changed to take everybody, and still has no pass
+build/elod-changed: build/elod
+	sed 's/ || apart(p, b, n)) return;/) return; apart(p, b, n);/' src/elod.c >build/elod-changed.c
+	grep -q '; apart(p, b, n);' build/elod-changed.c
+	$(CC) $(SVC_CFLAGS) -Isrc -o $@ $(patsubst src/elod.c,build/elod-changed.c,$(SVC)) -pie
+# the last version before the pass, as it was published
+build/elod-old:
+	git show origin/updates:v0.27.0/elo-vpn-0.27.0-1-x86_64.pkg.tar.zst | bsdtar -xOf - usr/bin/elod >$@.new
+	chmod 755 $@.new; mv $@.new $@
 # and with ten minutes that last 20 seconds: a friend that comes back after hours
 build/t_waits: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
@@ -150,7 +169,7 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/voice.h src/e
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_waits build/t_window build/t_chat build/t_voice build/t_screen build/t_remote build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_remote build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/elod-pass build/elod-next build/elod-changed build/elod-old build/t_waits build/t_window build/t_chat build/t_voice build/t_screen build/t_remote build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_remote build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
@@ -168,7 +187,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
 	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join new_home
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast losing chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted new_home new_port new_port_other new_port_late new_port_late_other new_port_many new_port_hours invite_again invite_new open_port power_cut
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast losing chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud changed newer closes look forged older window talk router router_no pcp renewed renewed4 shifted new_home new_port new_port_other new_port_late new_port_late_other new_port_many new_port_hours invite_again invite_new open_port power_cut
 clean:
 	rm -rf build
 .PHONY: all check clean

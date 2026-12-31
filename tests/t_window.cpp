@@ -342,10 +342,9 @@ int main(int argc, char **argv)
         st->github->click(), st->gitlab->click();
         ok("the buttons open the pages of the owner", web.seen == QStringList{"https://github.com/Kxinha", "https://gitlab.com/kxinha"});
         QDesktopServices::unsetUrlHandler("https");
-        a.u->state = Updater::Found, a.u->version = "9.9.9", emit a.u->changed();
-        ok("a dot on About when there is a new version", bar->tabText(Settings::About).contains(QChar(0x2022)));
-        a.u->state = Updater::Idle, a.u->version.clear(), emit a.u->changed();
-        ok("and no dot without one", bar->tabText(Settings::About) == "About");
+        a.u->state = Updater::Unreachable, emit a.u->changed();
+        ok("About says which Elo this is, and what the sites say", st->upstate->text().contains(ELO_VERSION) && st->upstate->text().contains("not an official") && st->upstate->text().contains("no answer"));
+        a.u->state = Updater::Idle, emit a.u->changed();
         QTest::keyClick(bar, Qt::Key_Left);
         ok("the arrows change the tab", st->tabs->currentIndex() == (PluginRun::can() ? Settings::Extra : Settings::Direct));
         st->tabs->setCurrentIndex(Settings::General), st->go("nonsense", {}, st->unnamed);
@@ -431,6 +430,48 @@ int main(int argc, char **argv)
     QTest::keyClick(st->port, Qt::Key_Backspace);
     ok("the error goes away on typing", !st->msg->isVisible());
     st->close();
+    { // a newer version is out: the window is only the update
+        QPointer<QDialog> over = new Settings(a.s, a.u, &a);
+        over->setAttribute(Qt::WA_DeleteOnClose), over->setModal(true), over->open();
+        auto page = [&] { return a.pages->currentWidget() == a.update && a.update->isVisible() && !a.home->isVisible() && !a.gear->isVisible() && !a.power->isVisible(); };
+        auto off = [&] { return a.home->isVisible() && a.gear->isVisible() && !a.update->isVisible(); };
+        ok("no update page without a newer version", off() && over->isVisible());
+        a.u->state = Updater::Found, a.u->version = "9.9.9", a.u->notes = "First <b>change</b>.\nAnd another one.", emit a.u->changed();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete), QCoreApplication::processEvents();
+        ok("a newer version takes the place of everything", page() && !over);
+        ok("with both versions, and what changed, as it was written", a.update->sub->text().contains("9.9.9") && a.update->sub->text().contains(ELO_VERSION) && a.update->notes->toPlainText().split('\n', Qt::SkipEmptyParts) == a.u->notes.split('\n') && a.update->go->text() == "Update now");
+        struct Browser : QTextBrowser {
+            QStringList seen;
+            void doSetSource(const QUrl &u, QTextDocument::ResourceType) override { seen << u.toString(); }
+        } web;
+        QDesktopServices::setUrlHandler("https", &web, "setSource");
+        QTest::mouseClick(a.update->site, Qt::LeftButton);
+        ok("and the page of the project", web.seen == QStringList{"https://github.com/Kxinha/Elo-VPN"});
+        QDesktopServices::unsetUrlHandler("https");
+        QTest::keyClick(&a, Qt::Key_Escape), a.close(), a.show();
+        ok("there is no way around it", page());
+        a.u->state = Updater::Failed, a.u->trouble = "It did not work.", emit a.u->changed();
+        ok("a problem is told there, and it can be tried again", page() && a.update->step->text() == "It did not work." && a.update->go->isEnabled() && a.update->go->text() == "Try again");
+        a.u->state = Updater::Working, a.u->step = "Downloading…", emit a.u->changed();
+        ok("nothing to click while it works", page() && a.update->bar->isVisible() && !a.update->go->isVisible());
+        QSize was = a.size();
+        a.resize(a.minimumSize()), a.u->state = Updater::Found, emit a.u->changed(), QCoreApplication::processEvents();
+        ok("it fits the smallest window", page() && a.rect().contains(a.update->go->mapTo(&a, a.update->go->rect().bottomRight())) && a.rect().contains(a.update->site->mapTo(&a, a.update->site->rect().bottomRight())) && a.update->notes->height() >= 30);
+        a.resize(was), a.u->state = Updater::Latest, a.u->version = ELO_VERSION, a.u->notes.clear(), emit a.u->changed();
+        ok("the sites took it back: the window is there again", off());
+        const QJsonObject now = a.s->now;
+        QJsonObject o = now;
+        o["must"] = "9.9.9", o["closes"] = 61, a.s->now = o, emit a.s->changed();
+        ok("the word of the service is enough, and it says for how long the network stays", page() && a.update->open->isVisible() && a.update->open->text().contains("2 minutes") && a.update->sub->text().contains("9.9.9"));
+        o["closes"] = 0, o["on"] = false, a.s->now = o, emit a.s->changed();
+        ok("then it is closed", page() && a.update->open->text().contains("closed"));
+        o = now, o["version"] = "9.9.9", a.s->now = o, emit a.s->changed();
+        ok("installed in another way: the window only has to open again", page() && a.update->title->text().contains("was updated") && a.update->go->text() == "Open again" && a.update->go->isEnabled());
+        a.s->now = now, emit a.s->changed();
+        ok("and all is as before", off());
+        const QJsonObject me{{"official", true}}, old{{"up", false}, {"hint", "old_elo"}}, other{{"up", false}, {"hint", "other_elo"}};
+        ok("a friend with another Elo is not just offline", why("old_elo", me) != why("left", me) && reason(me, old).contains("newest official") && no_direct(me, old).contains("github.com/Kxinha/Elo-VPN") && reason(me, other) != reason({}, other) && reason(me, {{"up", true}, {"hint", ""}, {"via", "IPv6"}}).isEmpty());
+    }
     b.power->click();
     ok("disconnect", until([&] { return !b.s->now["on"].toBool() && !up(a); }));
     b.power->click();

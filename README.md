@@ -51,11 +51,11 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ## Install
 
-**Already have Elo?** Open **Settings → About → Check now**, select **Update** and approve the system prompt. Elo [installs the update and reopens](#updates) on Windows and Linux.
+**Already have Elo?** Open it. When there is a newer version, that is all it shows: select **Update now** and approve the system prompt. Elo [installs the update and reopens](#updates) on Windows and Linux. Friends only connect with the same version, so everybody has to update.
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/elo-vpn-0.27.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/elo-vpn-0.27.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.27.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.28.0/elo-vpn-0.28.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.28.0/elo-vpn-0.28.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.28.0).
 
 | System | Version installed |
 |---|---|
@@ -63,13 +63,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.27.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.28.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.27.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.28.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -81,11 +81,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.27.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.28.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.27.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.27.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.28.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.28.0).
 
 | Package | Tested on |
 |---|---|
@@ -108,13 +108,13 @@ The request goes straight to your PC, but many routers block calls that they do 
 
 **Accepted but still waiting?** After 15 seconds, the owner can choose **Copy confirmation code** in the invitation window or right-click the new member in the list. Send the code privately. Your friend has 15 minutes to paste it under **Already accepted?** and press **Confirm membership**. To reopen that window, right-click the pending network and choose **Follow the request**.
 
-Keep Elo open on both PCs while they retry. The code can finish joining the network even with just two PCs. You still need a working path to play or chat. Both PCs need Elo 0.22.3 or later to use the two-PC option. Older bridge codes still work.
+Keep Elo open on both PCs while they retry. The code can finish joining the network even with just two PCs. You still need a working path to play or chat.
 
 Each new member needs one invitation, from the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
 
 The code of your friend changes each time Elo opens. An invitation works only while that Elo stays open; after it was pasted, both can restart.
 
-Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
+Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6. A double click on a friend opens the chat.
 
 What the list says about each friend:
 
@@ -125,9 +125,12 @@ What the list says about each friend:
 | **Connecting…** | Elo is trying the [methods](#connection-methods), the best one first |
 | **Could not connect** | Your friend has Elo open, every method had its time and no port answered. Point at the line to read what helps. Elo keeps trying |
 | **Both networks block direct connections** | Both routers use a random port for every connection, and there is no IPv6 on both sides |
+| **Has an old or changed Elo** | That PC is there, but its Elo is an old version, or a copy that somebody changed. [Only the same Elo connects](#the-same-elo-on-both-sides) |
+| **Has a newer Elo than yours** | Your PC needs the [update](#updates) too. Elo asks for it by itself |
+| **Has an Elo that is not official** | The same version, but not a package of this project |
 | **Offline** | Nobody heard of that PC |
 
-To say **Could not connect**, Elo needs the word of the other PC: it knocked at your port, or it answered through a friend of both, which takes Elo 0.21.0 or newer on the three PCs. Without that it says **Offline**.
+To say **Could not connect**, Elo needs the word of the other PC: it knocked at your port, or it answered through a friend of both. Without that it says **Offline**.
 
 With more than one network, a right click on its name has **Move up** and **Move down**. The order is yours: it stays on this PC and nobody else sees it.
 
@@ -165,7 +168,7 @@ When there is no direct connection, **Reason** says why. Its **?** lists the met
 
 Click the circle beside your name or open **Settings → General → Profile photo**. Choose a JPG, PNG or BMP, drag the photo to position it, adjust the zoom and click **Save**. To go back to your initial, click **Remove** and **Save**.
 
-Your profile photo is shared across all networks on this PC. Friends see it next to your name in the list, in chat and in **Properties**. Both PCs need Elo 0.8.0 or newer to see photos. Older versions can still connect.
+Your profile photo is shared across all networks on this PC. Friends see it next to your name in the list, in chat and in **Properties**.
 
 Elo saves a 96 × 96 pixel crop on your PC. It sends only the pixels inside the circle directly to members through the encrypted tunnel. The original file, its name and its metadata stay on your PC. Friends’ copies live in memory while the service runs. A change or removal reaches offline friends when they reconnect.
 
@@ -199,7 +202,7 @@ What a friend sends is opened by `elo-media`, a separate program that [can do no
 
 ## Voice calls
 
-Open a friend's chat and click the phone beside their name. Both computers need Elo 0.9.0 or later. When someone calls, click the notification or open Elo from the tray to answer or decline. The microphone only opens after acceptance.
+Open a friend's chat and click the phone beside their name. When someone calls, click the notification or open Elo from the tray to answer or decline. The microphone only opens after acceptance.
 
 - Use the microphone and speaker buttons to mute either side. Under audio settings, choose input and output devices, adjust the volume or enable **Hold to talk**. Hold the button in the chat while speaking.
 - Closing the chat and main window keeps the call running. Click the tray icon, then **Return to call** to bring back the controls. Click **Hang up** or quit Elo to end it. Disconnecting the VPN or losing the connection for 15 seconds also ends the call.
@@ -210,7 +213,7 @@ Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same 
 
 ## Screen sharing
 
-Show a friend your whole screen or a single program, with its sound. Open the chat and click the screen beside the phone, or right click the friend and choose **Share screen…**. Both computers need Elo 0.10.0 or later.
+Show a friend your whole screen or a single program, with its sound. Open the chat and click the screen beside the phone, or right click the friend and choose **Share screen…**.
 
 <p align="center"><img src="docs/images/share.png" width="520" alt="Share screen dialog on Windows with the screen and the open programs to choose from, the size of the picture, the frames per second and the list of sounds"></p>
 
@@ -239,7 +242,7 @@ You can share with one friend or one group at a time, and watch while you share.
 
 ## Remote access
 
-Use the PC of a friend as if you were sitting at it, to fix something or to play a game that only that PC has. It works between Linux and Windows in both directions, also on Wayland. Both computers need Elo 0.25.0 or later.
+Use the PC of a friend as if you were sitting at it, to fix something or to play a game that only that PC has. It works between Linux and Windows in both directions, also on Wayland.
 
 <p align="center"><img src="docs/images/remote.png" width="820" alt="The Windows 11 of Ana, with the sound settings open, in the Elo window of a friend on Linux"></p>
 
@@ -255,15 +258,13 @@ Use the PC of a friend as if you were sitting at it, to fix something or to play
 
 **Without asking.** To let a friend in at any time, open **Properties → Remote access** and turn on **Let Bob in without asking**. You mark there what that person may use. It works while your PC is on, with you signed in and the screen unlocked. It is off from the start, and only for somebody you would leave alone at your PC.
 
-**As administrator, on Windows.** Windows keeps its questions for a permission, and the programs that run as administrator, away from a friend who uses the PC. To get to them too, choose **Ask for access as administrator**. In the dialog of your friend **Also as administrator** is marked then. After **Let in** Windows asks your friend once, about `elod.exe`, and from the start you can click **Yes** when Windows asks something, and use those programs. Your friend can also give it or take it back with **Change**, or allow it at any time in **Properties → Remote access**. An administrator can do everything on that PC, so this is only for somebody you trust with all of it. The lock screen, its password and `Ctrl+Alt+Del` stay with whoever sits there. It needs Elo 0.27.0 on both PCs.
+**As administrator, on Windows.** Windows keeps its questions for a permission, and the programs that run as administrator, away from a friend who uses the PC. To get to them too, choose **Ask for access as administrator**. In the dialog of your friend **Also as administrator** is marked then. After **Let in** Windows asks your friend once, about `elod.exe`, and from the start you can click **Yes** when Windows asks something, and use those programs. Your friend can also give it or take it back with **Change**, or allow it at any time in **Properties → Remote access**. An administrator can do everything on that PC, so this is only for somebody you trust with all of it. The lock screen, its password and `Ctrl+Alt+Del` stay with whoever sits there.
 
 **While a friend uses your PC**, the icon near the clock and the chat say so. **Change** gives or takes the mouse, the keyboard and the controller without stopping, **Stop** ends it, and so does **End the remote access** in the menu of the icon. On Windows and X11 a sign stays over everything too, and your friend sees it in the picture. The arrow in it hides it for both, and the red dot at the edge brings it back. When your friend clicks **Stop** there, Elo asks first. When you do, it ends at once.
 
 **You come first.** When you touch your mouse, your keyboard or a controller, your friend lets go of everything and waits. Their mouse and keyboard work again after you were still for 3 seconds. A controller of your friend does not wait, so that two people can play together. To use the mouse and the keyboard both at once, turn off **You come first** in **Change**.
 
 **`Ctrl+F3` throws your friend out**, at once and from any window. Press it at your own PC. A friend who comes in without asking also has to ask the next time. On some notebooks it is `Ctrl+Fn+F3`. On KDE Plasma the same keys also go to your desktop 3, if you have that many.
-
-These two need Elo 0.26.0, and only on the PC that is used.
 
 | Keys, while you use the PC of a friend | What they do |
 |---|---|
@@ -282,7 +283,7 @@ These two need Elo 0.26.0, and only on the PC that is used.
 
 ## Groups
 
-Every network is also a group. The balloon beside its name opens a chat for all, and the phone starts a call. Everybody needs Elo 0.12.0 or later, 0.14.0 for several screens at the same time, and 0.15.0 for files.
+Every network is also a group. The balloon beside its name opens a chat for all, and the phone starts a call.
 
 <p align="center"><img src="docs/images/group.png" width="820" alt="A group with the screens of two friends, one large and one small, the call below them, the chat beside them and the arrow between"></p>
 
@@ -290,7 +291,7 @@ Every network is also a group. The balloon beside its name opens a chat for all,
 - **Files**: use the clip, drop them on the window, or paste them, screenshots too. Everybody who is online is asked, and **only who accepts downloads a copy**. You see how many already have it, and can take the offer back. It stays while your Elo is open, up to 30 minutes after you close its windows. Pictures and videos show up as in the other chats.
 - **Call**: it rings for who is online, and each one joins or declines. Who declined, or came online later, can still join. Up to 8 people. A green ring shows who speaks. Nobody owns the call: it goes on when the one who started it leaves.
 - **Screens**: several people can show theirs at the same time, in a call or not. Each one goes only to those who click **Watch** on it, up to 8. They open in the window of the group, next to the chat. Click one to make it large and click it again to see all of them. Each has its own volume.
-- **One screen at a time**: the arrow at the edge of the chat leaves only the large one in the window, without the chat and the others. Click it again and everything comes back. The button **Only this screen**, on the picture, puts away just the other screens. One that is out of sight is silent, and uses no Internet when the friend who shows it also has Elo 0.16.0.
+- **One screen at a time**: the arrow at the edge of the chat leaves only the large one in the window, without the chat and the others. Click it again and everything comes back. The button **Only this screen**, on the picture, puts away just the other screens. One that is out of sight is silent, and uses no Internet.
 - **Upload**: there is no server in the middle, so your PC sends a copy to each person, also of a file. A voice takes about 24 kbit/s each. A screen in 1080p at 30 frames per second takes up to 10 Mbit/s for each one who watches. With **Balanced** it is up to 5 for each one and 10 in all, which more people share. It is compressed only once. A friend with a slow connection gets a lighter picture, up to 720p, and the others keep the full one.
 - **Security**: messages, voices and screens travel in the encrypted tunnel of each pair, and count only when they come from a PC in the signed member list. A removed member is out of the call at once.
 - Two members that cannot connect to each other do not hear each other either, unless [a friend is their relay](#help-from-a-friend). What the relay carries it cannot read or hear.
@@ -379,7 +380,7 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 ### What leaves your PC
 
 - **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
-- **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
+- **Updates**: Elo asks GitHub and GitLab for the newest version when the window opens, once a day while it runs, and when a friend shows up with a newer one. This cannot be turned off, because [an old version does not connect](#updates).
 - **Plugins** contact GitHub or GitLab only with your permission. The site sees your IP address. Plugins with network permission can make their own connections. If you let plugins talk to friends, those friends learn which of these plugins you have on.
 - **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → P2P → Open a port in the router**, where you also see what the router answered.
 - **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend who accepted to be a relay.
@@ -414,7 +415,7 @@ Most homes sit behind a router, and many behind a second one at the provider (CG
 
 The probes leave from the very port that WireGuard uses, so the opening they make in the router is the one that the traffic needs. In the lab a usual connection takes less than a second, TCP takes 1 to 4 seconds, and the many ports method about 5 to 30 seconds.
 
-**Through the router (2)** needs Elo 0.20.0 on both PCs, IPv4, and a router that hands the packets back. Some guest networks refuse that on purpose, and then the next method gets its turn. On Linux only the packets of Elo take that way, and on Windows it is a route to that one address, made only when it does not answer directly. Both disappear when they are no longer needed.
+**Through the router (2)** needs IPv4, and a router that hands the packets back. Some guest networks refuse that on purpose, and then the next method gets its turn. On Linux only the packets of Elo take that way, and on Windows it is a route to that one address, made only when it does not answer directly. Both disappear when they are no longer needed.
 
 There is no method that uses a server of somebody else. When both networks refuse all of these, only a friend who accepted to be a relay can help.
 
@@ -430,7 +431,7 @@ A third member who is connected to both can help in two ways. They are two separ
 - **It uses your download and upload.** You can set a limit, which the traffic of your friends can use almost whole and never passes, and the settings show how many friends are using it.
 - **You cannot read what passes.** WireGuard encrypts it on one end and only the other end has the key. Your PC sees who talks to whom, when and how much.
 - **There is only one relay on the way**, and it opens nothing on your PC or in your home network.
-- **Nobody is a relay without accepting.** Versions before 0.21.0 had this on from the start, so updating turns it off, and Elo 0.21.0 does not use a friend with an older version as a relay. Since 0.21.1 it also refuses when the PC at the other end, still on an older version, tries to.
+- **Nobody is a relay without accepting.** It is off until the person turns it on, and a PC where it is off carries nothing, whatever the others ask of it.
 
 A friend reached over a relay has a yellow dot in the list. **Properties** says through whose Internet it goes, why there is no direct connection and what would open one, and whether that friend accepted to be a relay. The delay is the sum of both ways. In the lab, where the PC in the middle has no limit of Internet, a relay carried 700 Mbit/s or more.
 
@@ -488,7 +489,11 @@ The chat still matters. Whoever can change your messages on the way could put an
 
 **The member list is signed by the owner.** Members pass it to each other, but nobody else can change it. Every list has a number, and an older one never replaces a newer one.
 
-A network can have up to 255 members, and each PC can be in up to 64 networks, with 512 friends in all. Above 31 members everybody needs Elo 0.6.0 or newer. Members of one network do not see those of another.
+**The name and the addresses of a PC are signed by that PC.** Friends pass them to each other too, so that you find somebody whose address changed. Nobody can give another friend a name or an address: what the friend did not sign does not count.
+
+**The codes only work between two copies of the same Elo.** One from another version says so when you paste it.
+
+A network can have up to 255 members, and each PC can be in up to 64 networks, with 512 friends in all. Members of one network do not see those of another.
 
 **To stay out of one network for a while**, right click it and choose **Turn off on this PC**. You stay a member: its friends see you offline, and turning it on again needs no new invitation. A friend who is also with you in another network that is on stays connected. While your own network is off, nobody can join it through you.
 
@@ -499,9 +504,11 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 | Traffic between PCs | WireGuard: ChaCha20-Poly1305, with new session keys about every 2 minutes |
 | Agreement on the keys | Curve25519, in the Noise IK handshake of WireGuard. The private key is created on your PC and never leaves it |
 | Probes that look for a path | 128 bit keyed BLAKE2b, with a key that only the two PCs can compute |
+| [Which Elo it is](#the-same-elo-on-both-sides) | A pass of 256 bits that only the packages of that version have. It goes into the probes, into the second key of WireGuard (its preshared key) and into the codes, and is never sent |
 | Invitation | XChaCha20-Poly1305, with a key agreed by Curve25519 between the code of the new member and a key made for that invitation |
 | Request, photo before the yes, and reply code | XChaCha20-Poly1305, with a key from the invitation |
 | Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
+| Name and addresses of a PC | EdDSA signature of that PC, with its own key (as in XEdDSA) |
 | Voice calls | Opus audio inside the direct WireGuard tunnel |
 | Shared screens | Video and sound over TCP inside the same tunnel. The friend who watches opens one port, only for you, and expects a random 128 bit password sent through the tunnel |
 | Messages and files | The WireGuard tunnel above, nothing else in between. For each file the receiver opens one port, only for that friend, and expects a random 128 bit password sent through the tunnel |
@@ -509,7 +516,19 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 
 On Linux the traffic uses the WireGuard of the kernel, unchanged. On Windows it uses the same protocol, written for Elo in [`src/wg.c`](src/wg.c) and tested against the one of the kernel. That code and all the other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo invents no cryptography, but the way it puts these parts together, and its WireGuard for Windows, are new code that **has not been audited by third parties**.
 
-Your virtual addresses (IPv4 and IPv6) and hardware address are computed from your public key, so a member cannot take the address of another one.
+Your virtual addresses (IPv4 and IPv6) and hardware address are computed from your public key, so a member cannot take the address of another one. Elo also checks each packet that comes out of a tunnel: it counts only with the address of the friend that this tunnel belongs to.
+
+### The same Elo on both sides
+
+A friend is a person that you know, and also a program on your network. That program decides what it asks of your PC, so you should be able to count on it being the one that you know too.
+
+Elo is free software, and anybody may change it. But a copy that was changed does not get into a network of the official one, and neither does an old version:
+
+- **Each version has a pass**, 32 random bytes that exist only in the packages of this project and never in this repository. Two PCs connect only with the same one. It is in the first packet that they exchange and in the keys of WireGuard, so without it there is no tunnel, nor any answer.
+- **The next version has another pass.** Who takes one out of a package has to do it again each time.
+- **What you build from the source has no pass**, and connects with others who did the same. See [Build and test](#build-and-test).
+
+This keeps apart who does not go out of the way to get in. It is no proof: somebody skilled can take the pass out of a package, as with any program that runs on the PC of somebody else. So invite people that you know, keep **Protect this PC** on, and remove who breaks your trust: the owner of a network can do that at any time, and it does not depend on the program that the person uses.
 
 ## Protection of your PC
 
@@ -541,17 +560,21 @@ Only the person logged in at the PC, and root or an administrator, can give orde
 
 ## Updates
 
-<p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
+<p align="center"><img src="docs/images/update.png" width="330" alt="The update page: the new version, what changed, the button to update and the link of the project"></p>
 
-When a new version is available, click the notice in the main window or open **Settings → About**. Finish any file transfers, calls and shared screens first. Updating briefly disconnects the VPN and clears the temporary chat history.
+**Everybody has the same version, or there is no connection.** So an update is not optional. When a new version comes out, the window of Elo shows what changed, a button to update and the link of this page, and nothing else until it is done.
 
-Select **Update** and approve the system prompt. Elo downloads the package, installs it and reopens with your networks, friends, keys and allowed ports intact. On Linux systems that use rpm-ostree, restart the PC to use the new version.
+- **If friends are connected at that moment**, your network stays open for 15 minutes, so that nobody falls out in the middle of a game. The page says how long is left. Without friends it closes at once.
+- **If only the tray icon is open**, it tells you, and the window comes by itself when the network closes.
+- **Until a friend updates**, the list says that this friend has an old Elo. Networks, friends, addresses, keys and allowed ports stay, and you find each other again by yourselves when both have the new version.
 
-Every update has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
+Select **Update now** and approve the system prompt. Elo downloads the package, installs it and reopens. This clears the chat history, which is only in memory. On Linux systems that use rpm-ostree, restart the PC to use the new version.
 
-Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
+Every update has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window, in the service before it closes the network, and again as root or administrator right before the installation, which also refuses versions that are not newer.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+Elo asks GitHub and GitLab at the same time when you open the window, once a day while it runs, and when a friend shows up with a newer version. One of the two sites is enough. When neither answers nothing closes, and the word of a friend alone never closes your network either. To ask right now, open **Settings → About → Check now**.
+
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.28.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.28.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -571,7 +594,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
 - **Remote access** to a Linux PC needs Wayland. X11, which Cinnamon and XFCE use, can only be on the side of who controls. A desktop that lets no program move the mouse only shows its screen, and Elo says so. GNOME ends it when the screen locks. On labwc `Alt+Tab` stays on your PC, and the menu **Press there** sends it. Keys go by their place, so with different keyboard layouts the letters are those of the PC of your friend.
 - **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same virtual addresses. On Linux, a new temporary IPv6 address, which many homes get every day, does not interrupt anything: the connection stays on the old one, which is still valid. On Windows that is only so for the friends reached over another address.
-- **When your router starts again** and gives you another address on the Internet, one friend who is still connected to you is enough: Elo notices the change in half a minute at most, that friend tells the others, and everybody is back. In the lab it took about 20 seconds. When only the port changed, as when a friend closes Elo and opens it again, two people find each other alone, in 5 to 20 seconds in the lab. After hours away it usually takes less than a minute, and sometimes a few. Both PCs need Elo 0.25.3 for that.
+- **When your router starts again** and gives you another address on the Internet, one friend who is still connected to you is enough: Elo notices the change in half a minute at most, that friend tells the others, and everybody is back. In the lab it took about 20 seconds. When only the port changed, as when a friend closes Elo and opens it again, two people find each other alone, in 5 to 20 seconds in the lab. After hours away it usually takes less than a minute, and sometimes a few.
 - **When your address changes and no other friend is connected**, two people cannot find each other: the router of your friend only lets in who it already knows, and Elo asks no server where anybody is. Send your friend a new invitation to the same network. With the UDP port of Elo open in the router of one of you, by UPnP or by hand, it works without that. **Properties** of a connected friend shows that port of your PC as **Local**.
 - **If everybody in a network changes address while all are offline**, somebody has to be invited again.
 
@@ -617,7 +640,15 @@ sudo make install
 sudo systemctl enable --now elo.socket
 ```
 
-A copy installed this way does not update itself.
+A copy installed this way does not update itself: when a new version comes out, get the source again and build it. It also has [no pass](#the-same-elo-on-both-sides), so it connects with others who built the same version, and not with the official packages.
+
+**A circle of your own.** With a pass of your own, only who has it connects. Use the same 32 numbers on every PC, and keep them between you:
+
+```sh
+make CFLAGS="-DELO_PASS=0x3f,0x91,..."
+```
+
+If you publish a changed version, give it a name of its own, so that nobody takes it for this one. The [license](LICENSE) asks you to keep the credit and to publish your source too.
 
 ### Build the Windows installer on Linux
 
@@ -638,7 +669,7 @@ The installer and ZIP appear in `dist/`. To build the full release with Linux pa
 
 ### Signed updates
 
-From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the maintainer key stored outside the repository. In a separate worktree of the `updates` branch, `packaging/stage-update.sh /path/to/worktree` stages files on disk. Review and commit the new version folder together with both manifest files in `latest/`. Push the same commit to both mirrors. Each version keeps its own download URLs.
+From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the maintainer key stored outside the repository. The first one makes the pass of the version, keeps it in `~/.config/elo-release/` and puts it only into the programs, not into the source that it packs. In a separate worktree of the `updates` branch, `packaging/stage-update.sh /path/to/worktree` stages files on disk. Review and commit the new version folder together with both manifest files in `latest/`. Push the same commit to both mirrors. Each version keeps its own download URLs.
 
 ### Tests
 
@@ -677,13 +708,16 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.27.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.28.0-windows-setup.exe"
+mkdir -p build/friend # the Linux PC needs the Elo of the same release
+bsdtar -xOf dist/elo-vpn-0.28.0-1-x86_64.pkg.tar.zst usr/bin/elod >build/friend/elod && chmod +x build/friend/elod
+export WINFRIEND="$PWD/build/friend/elod"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
 Replace `win11` with either Windows 10 test argument to test the same installer there. To check the desktop window and tray icon, enable automatic sign-in for the test account in the guest and add `desk` as the last test.
 
-Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitations made by Elo 0.12.2 or older there, since they contain your IP address.
+Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues).
 
 ## License
 

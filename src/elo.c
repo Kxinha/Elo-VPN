@@ -12,7 +12,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.27.0"
+#define ELO_VERSION "0.28.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -23,7 +23,7 @@ enum { ID_ROOT, ID_STATE, ID_STOP, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[2048];
 static char sni_name[64], token[256];
-static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC */, autostart_on, pt, window_pid, ring_pid, quit_wanted;
+static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC, 8 a newer version is out */, autostart_on, pt, window_pid, ring_pid, look_pid, quit_wanted;
 static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
@@ -121,6 +121,7 @@ static const char *state_text(void)
     static char b[200];
     struct rt_sb s;
     if (svc < 0) return T("Service not running", "Serviço parado");
+    if (busy & 8) return T("Update Elo to go on", "Atualize o Elo para continuar");
     if (!net_on) return T("Disconnected", "Desconectado");
     if (!n_all) return T("Connected, no friends yet", "Conectado, nenhum amigo ainda");
     sb_init(&s, b, sizeof b);
@@ -216,21 +217,22 @@ static int sync_auto(void)
     return changed;
 }
 
-/* ------------------------------------------------------------- the sounds */
-/* The window program also plays them, without a window: it has the sound of
- * the system, and the settings that turn them off. */
-static int play(const char *what)
+/* -------------------------------------------- the window program, unseen */
+/* "--play SOUND": it has the sound of the system, and the settings that turn
+ * them off. "--look": it asks the sites which version is the newest one. */
+static int unseen(const char *how, const char *what)
 {
     int pid = rt_fork();
     if (pid == 0) {
         unsigned long none = 0;
-        char *args[] = {(char *)window_path, "--play", (char *)what, 0};
+        char *args[] = {(char *)window_path, (char *)how, (char *)what, 0};
         rt_sigmask(RT_SIG_SETMASK, &none);
         rt_execve(args[0], args, rt_envp);
         rt_exit(127);
     }
     return pid;
 }
+static int play(const char *what) { return unseen("--play", what); }
 static void hush(void)
 {
     if (ring_pid > 0) rt_kill(ring_pid, RT_SIGTERM);
@@ -327,12 +329,25 @@ static int friend_says(const char *l)
     }
     return 0;
 }
+/* A newer version is out, and this one is over. While the network is still open
+ * a notice is enough. When it is closed the window comes by itself, once: only
+ * the update is left to do here. */
+static void over(int told)
+{
+    static int shown;
+    if (!(busy & 8)) shown = 0;
+    else if (net_on && !told) notify("Elo", T("A new version is out, and this one stops connecting in a few minutes. Open Elo to update.", "Saiu uma versão nova, e esta para de se conectar em alguns minutos. Abra o Elo para atualizar."));
+    else if (!net_on && !shown) shown = 1, start_window(0, 0);
+}
 static void svc_line(const char *l)
 {
     if (rt_startswith(l, "state ")) {
+        int told = busy & 8;
         l += 6;
         net_on = number(&l), n_up = number(&l), n_all = number(&l), busy = number(&l);
-        refresh_ui();
+        refresh_ui(), over(told);
+    } else if (rt_streq(l, "look")) {
+        if (look_pid <= 0) look_pid = unseen("--look", 0);
     } else if (rt_startswith(l, "online ")) {
         friends_online(l + 7);
     } else if (rt_startswith(l, "joined ")) {
@@ -404,6 +419,7 @@ static void reap(void)
     int st, pid;
     while ((pid = rt_wait(-1, &st, RT_WNOHANG)) > 0) {
         if (pid == ring_pid) ring_pid = 0;
+        if (pid == look_pid) look_pid = 0;
         if (pid != window_pid) continue;
         window_pid = 0;
         if ((st & 0x7f) == 0 && (st >> 8 & 0xff) == 10) { /* a new version was installed: go on as the new program */
@@ -418,11 +434,15 @@ static void on_click(int id)
     switch (id) {
     case ID_STOP: svc_send("let_go\n"); break;
     case ID_OPEN: open_window(0); break;
-    case ID_ON: svc_send(net_on ? "off\n" : "on\n"); break;
+    case ID_ON:
+        if (busy & 8 && !net_on) open_window(0); /* first the update */
+        else svc_send(net_on ? "off\n" : "on\n");
+        break;
     case ID_AUTO: set_autostart(!autostart_on), refresh_ui(); break;
     case ID_QUIT:
         hush();
         if (window_pid > 0) rt_kill(window_pid, RT_SIGTERM);
+        if (look_pid > 0) rt_kill(look_pid, RT_SIGTERM); /* its answer would call the service again */
         svc_send("quit\n");
         quit_wanted = 1, quit_at = rt_clock_ms(RT_CLOCK_MONOTONIC) + 3000;
         break;

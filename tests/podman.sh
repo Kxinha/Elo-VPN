@@ -106,18 +106,23 @@ serve
 ok "after a restart: same ports" list "both/7777-7780 both/9000"
 ok "after a restart: connected again" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
 ok "after a restart: open for Ana" sees "shut tcp+udp tcp+udp tcp+udp"
-if [ -n "${3-}" ]; then # the tray icon opens the window, which finds the new version
+if [ -n "${3-}" ]; then # the tray icon opens the window, which finds the new version: then the update is all that it shows
   podman exec -d elo-bob sh -c 'mkdir -p -m 700 /run/user/0; export XDG_RUNTIME_DIR=/run/user/0 DISPLAY=:7 LANG=pt_BR.UTF-8 ELO_UPDATE_URL=file:///new/; rm -f /tmp/.X7-lock; Xvfb :7 -screen 0 1000x800x24 & sleep 1; openbox & sleep .5; exec dbus-run-session elo' >/dev/null
   must "window opens from the tray icon" wait_ 60 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name '^Elo$'"
-  W=$(x xdotool search --onlyvisible --name '^Elo$' | tail -1); sleep 1.5; pic 5-new-version
-  at 180 505; must "the button opens the update" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name Atualiza"
-  W=$(x xdotool search --onlyvisible --name Atualiza | tail -1); sleep .5; pic 6-update
-  x xdotool getwindowgeometry --shell "$W" >"$out/g"; . "$out/g"; at 280 $((HEIGHT - 37)); sleep .6; pic 7-installing
+  W=$(x xdotool search --onlyvisible --name '^Elo$' | tail -1)
+  ok "the service knows that this version is over" wait_ 40 "podman exec elo-bob elod status | grep '\"must\":\"9.9.9\"'"
+  ok "and says how long the network stays open, with a friend there" sh -c "podman exec elo-bob elod status | grep -qE '\"closes\":(8[0-9][0-9]|900),\"on\":true'"
+  sleep .5; pic 5-new-version; x xdotool key Escape; at $((WIDTH - 33)) 31; sleep .5; pic 6-no-way-around # where the settings were
+  ok "nothing else opens" sh -c "! podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name Configura"
+  x xdotool getwindowgeometry --shell "$W" >"$out/g"; . "$out/g"; at $((WIDTH / 2)) $((HEIGHT - 58)); sleep .6; pic 7-installing
   ok "one click installs it" wait_ 120 "podman exec elo-bob elod --version | grep 9.9.9"
   sleep 1.2; pic 8-installed; sleep 4; pic 9-again
   ok "the window is open again" sh -c "podman exec elo-bob sh -c 'readlink /proc/\$(pgrep -x elo-window)/exe' | grep -x /usr/lib/elo/elo-window"
   ok "ports kept" list "both/7777-7780 both/9000"
-  ok "friends kept" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
+  ok "each one sees that the other has another version" wait_ 100 "podman exec elo-ana elod status | grep '\"hint\":\"new_elo\"' && podman exec elo-bob elod status | grep '\"hint\":\"old_elo\"'"
+  sleep 1; pic 10-old-friend; ok "and they are not connected" sees "shut shut shut shut"
+  in_ ana pacman -U --noconfirm "/new/$(basename "$new"/*.pkg.tar.zst)" >"$out/update-ana.log" 2>&1
+  ok "with the update on both, friends again" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
   ok "open for Ana" sees "shut tcp+udp tcp+udp tcp+udp"
 fi
 ok "no crash" sh -c "! podman exec elo-bob journalctl -o cat --no-pager | grep -iE 'dumped core|segfault'"

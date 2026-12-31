@@ -22,10 +22,10 @@ enum { ID_STATE = 100, ID_STOP, ID_OPEN, ID_ON, ID_AUTO, ID_QUIT };
 #define APPROVED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 
 static HWND me;
-static HANDLE svc = INVALID_HANDLE_VALUE, window, ring, show_event, quit_event, one;
+static HANDLE svc = INVALID_HANDLE_VALUE, window, ring, looking, show_event, quit_event, one;
 static OVERLAPPED in, out;
 static char buf[1024], text[4096], note_peer[9]; /* whose message is in the notice */
-static int text_len, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC */, pt, quitting, light, tries, met, gone;
+static int text_len, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC, 8 a newer version is out */, pt, quitting, light, tries, met, gone;
 static ULONGLONG next_try, quit_at;
 static UINT taskbar_again;
 static wchar_t dir[MAX_PATH], exe[MAX_PATH];
@@ -61,6 +61,7 @@ static const wchar_t *state_text(void)
     static wchar_t b[120];
     int n = 0;
     if (svc == INVALID_HANDLE_VALUE) return tries < 20 ? T(L"Starting…", L"Iniciando…") : T(L"Service not running", L"Serviço parado");
+    if (busy & 8) return T(L"Update Elo to go on", L"Atualize o Elo para continuar");
     if (!net_on) return T(L"Disconnected", L"Desconectado");
     if (!n_all) return T(L"Connected, no friends yet", L"Conectado, nenhum amigo ainda");
     if (busy & 4) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"A friend is using this PC", L"Um amigo está usando este PC"));
@@ -99,22 +100,27 @@ static void notify(const char *who, const wchar_t *what, const char *peer, int o
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
-/* The window program also plays the sounds, without a window: it knows the
- * settings that turn them off. */
-static HANDLE play(const wchar_t *what)
+/* The window program, unseen. "--play SOUND": it knows the settings that turn
+ * the sounds off. "--look": it asks the sites which version is the newest one. */
+static HANDLE unseen(const wchar_t *how, const wchar_t *what)
 {
     wchar_t p[MAX_PATH + 20], c[MAX_PATH + 60];
     STARTUPINFOW si = {.cb = sizeof si, .dwFlags = STARTF_FORCEOFFFEEDBACK};
     PROCESS_INFORMATION pi;
     _snwprintf(p, MAX_PATH + 19, L"%lselo-window.exe", dir), p[MAX_PATH + 19] = 0;
-    _snwprintf(c, MAX_PATH + 59, L"\"%ls\" --play %ls", p, what), c[MAX_PATH + 59] = 0;
+    _snwprintf(c, MAX_PATH + 59, L"\"%ls\" %ls %ls", p, how, what), c[MAX_PATH + 59] = 0;
     if (!CreateProcessW(p, c, 0, 0, FALSE, 0, 0, dir, &si, &pi)) return 0;
     CloseHandle(pi.hThread);
     return pi.hProcess;
 }
+static HANDLE play(const wchar_t *what) { return unseen(L"--play", what); }
 static void hush(void)
 {
     if (ring) TerminateProcess(ring, 0), CloseHandle(ring), ring = 0;
+}
+static void look_end(void)
+{
+    if (looking) TerminateProcess(looking, 0), CloseHandle(looking), looking = 0;
 }
 
 /* ------------------------------------------------------------ the service */
@@ -203,10 +209,23 @@ static void friend_joined(char *l)
     sound(L"joined");
 }
 static void start_window(const wchar_t *how);
+/* A newer version is out, and this one is over. While the network is still open
+ * a notice is enough. When it is closed the window comes by itself, once: only
+ * the update is left to do here. */
+static void over(int told)
+{
+    static int shown;
+    if (!(busy & 8)) shown = 0;
+    else if (net_on && !told) notify("Elo", T(L"A new version is out, and this one stops connecting in a few minutes. Click to update.", L"Saiu uma versão nova, e esta para de se conectar em alguns minutos. Clique para atualizar."), "", 0);
+    else if (!net_on && !shown) shown = 1, start_window(0);
+}
 static void line(char *l)
 {
     if (!strncmp(l, "state ", 6)) {
-        busy = 0, sscanf(l + 6, "%d %d %d %d", &net_on, &n_up, &n_all, &busy), draw(NIM_MODIFY);
+        int told = busy & 8;
+        busy = 0, sscanf(l + 6, "%d %d %d %d", &net_on, &n_up, &n_all, &busy), draw(NIM_MODIFY), over(told);
+    } else if (!strcmp(l, "look")) {
+        look_end(), looking = unseen(L"--look", L"");
     } else if (!strncmp(l, "online ", 7)) {
         friends_online(l + 7);
     } else if (!strncmp(l, "joined ", 7)) {
@@ -308,7 +327,7 @@ static void window_closed(void)
 }
 static void quit(void)
 {
-    hush();
+    hush(), look_end(); /* its answer would call the service again */
     if (window) SetEvent(quit_event);
     tell("quit\n");
     quitting = 1, quit_at = GetTickCount64() + 3000;
@@ -341,7 +360,8 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b)
     case WM_COMMAND:
         if (LOWORD(a) == ID_STOP) tell("let_go\n");
         if (LOWORD(a) == ID_OPEN) open_window();
-        if (LOWORD(a) == ID_ON) tell(net_on ? "off\n" : "on\n");
+        if (LOWORD(a) == ID_ON && busy & 8 && !net_on) open_window(); /* first the update */
+        else if (LOWORD(a) == ID_ON) tell(net_on ? "off\n" : "on\n");
         if (LOWORD(a) == ID_AUTO) set_autostart(!autostart());
         if (LOWORD(a) == ID_QUIT) quit();
         return 0;

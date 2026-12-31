@@ -28,7 +28,7 @@ static void word(struct peer *q, struct peer *f)
     uint8_t b[5 + PROBE_LEN] = {'w'}, *m = b + 5;
     struct ep e;
     memcpy(b + 1, q->id, 4), memcpy(m, (uint8_t[5]){MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, f ? 6 : 1}, 5), memcpy(m + 8, q->id, 4);
-    crypto_blake2b_keyed(m + 40, 16, q->kp, 32, m, 40);
+    memcpy(m + 40, my_ver, 3), crypto_blake2b_keyed(m + 44, 16, q->kw, 32, m, 44), crypto_blake2b_keyed(m + 60, 16, q->kp, 32, m, 60);
     if (f) meet_in(f, b);
     else ep_parse(&e, "192.0.2.30", 40000), on_probe(m, PROBE_LEN, &e, V_RAW, 0);
 }

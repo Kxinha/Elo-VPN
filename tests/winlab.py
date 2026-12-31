@@ -6,11 +6,13 @@
 a Windows image with OpenSSH (PowerShell, user ia) and:
   tests/winlab.sh KIND BUILD_DIR [CASE...]      KIND: win11 win10 win10-32
 WINVMS contains the VM folders, each with base.qcow2 and ssh/id_ed25519.
-Set WINSETUP to an installer to test a release instead of loose binaries.
+Set WINSETUP to an installer to test a release instead of loose binaries. Then
+Ana needs the Elo of that release too, or they do not connect (see src/pass.h):
+WINFRIEND is its elod for Linux, and beside it elod-user, built with its pass.
 The image is only read: what happens goes to a file that is thrown away."""
 import base64, os, re, shutil, signal, socket, sys
 KIND, BUILD = sys.argv[1:3]; PICK = sys.argv[3:]
-sys.argv = [sys.argv[0], BUILD + '/elod', *PICK]
+sys.argv = [sys.argv[0], os.environ.get('WINFRIEND') or BUILD + '/elod', *PICK]
 from lab import *
 import lab
 VMS = os.environ['WINVMS']; WORK = os.environ['WINWORK']; SETUP = os.environ.get('WINSETUP')
@@ -134,6 +136,7 @@ def connect(name):
     if not r: return result(name, False, 'no connection\n' + open(f'{T}/a.log').read()[-1500:] + '\n-- windows\n' + wlog()[-2500:])
     p = check_ping(); w = win(f"ping -n 3 -w 2000 {st('a')['ip']}", ok=False).count('TTL=')
     result(name, p == 3 and w == 3 and r[1]['via'] == via and r[1]['name'] == 'Zé do Windows', f'{r[0]:.1f}s via {r[1]["via"]}/{r[2]["via"]}, ping to Windows {p}/3, from Windows {w}/3')
+    if name == 'easy': o = [st(s)['official'] for s in 'ab']; result('both have the same Elo' + (', the official one' if SETUP else ''), o == [bool(SETUP)] * 2, str(o))
 def up(A=E_, B=E_):
     topo(A, B); start('a', name='Ana'); start('b', name='Bob'); pair()
     if not wait_up(20): raise SystemExit('no connection\n' + open(f'{T}/a.log').read()[-1500:] + '\n-- windows\n' + wlog()[-2500:])

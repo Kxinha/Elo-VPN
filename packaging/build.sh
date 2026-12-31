@@ -19,9 +19,15 @@
 # Needs podman, bsdtar, dpkg-deb and rpmbuild, and no root.
 # packaging/sign.sh signs the result.
 #
+# Every version has a pass, 32 random bytes that only its packages carry: copies
+# of Elo connect only with the same one, see src/pass.h. It is made here the
+# first time and stays in ~/.config/elo-release/pass-V, or in ELO_PASSES. Keep it
+# to yourself. Neither the repository nor the source in dist/ has it.
+#
 # For the tests: ELO_AS=9.9.9 pretends to be another version, ELO_KEY=<hex>
 # builds in another release key, OUT=dir writes somewhere else, WINDOWS=0
-# leaves the version for Windows out.
+# leaves the version for Windows out. With the first two the pass is a new one
+# that nobody keeps.
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd)
 cd "$top"
@@ -48,6 +54,20 @@ fi
 name=elo-vpn-$version
 mv "$work/tree" "$work/$name"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
+
+# ---- the pass, only in the copy that is compiled. Nothing here shows it, not even the list of processes
+some() { head -c 32 /dev/urandom | xxd -p -c 64; }
+if [ -n "${ELO_AS:-}${ELO_KEY:-}" ]; then pass=$(some); else
+  keep=${ELO_PASSES:-$HOME/.config/elo-release}/pass-$version
+  [ -s "$keep" ] || (umask 077; mkdir -p "$(dirname "$keep")"; some > "$keep"; echo "build: a new pass for $version")
+  pass=$(cat "$keep")
+fi
+[[ $pass =~ ^[0-9a-f]{64}$ && $pass != 0000* ]] || die "the pass of $version is not what this script makes"
+h=$work/$name/src/pass.h; numbers=
+for ((i = 0; i < 64; i += 2)); do numbers+=${numbers:+,}0x${pass:i:2}; done
+while IFS= read -r line; do [ "$line" != '#define ELO_PASS 0' ] || line="#define ELO_PASS $numbers"; printf '%s\n' "$line"; done < src/pass.h > "$h"
+[ "$(grep -c '^#define ELO_PASS 0x' "$h")" = 1 ] || die "src/pass.h does not take the pass"
+unset pass numbers line
 
 if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
 packaging/video.sh fetch
@@ -163,6 +183,8 @@ cp "$work"/rpm/RPMS/x86_64/elo-vpn-"$version"-1.x86_64.rpm "$out/"
 
 if [ "${WINDOWS:-1}" = 1 ]; then wait $windows || { cat "$work/windows.log"; die "windows"; }; fi
 
+# nobody can get the pass from what is published as source
+tar -xzOf "$out/$name.tar.gz" "$name/src/pass.h" | cmp -s - src/pass.h || die "src/pass.h in the source is another one"
 cp install.sh "$out/"
 if [ -n "${ELO_KEY:-}" ]; then sed -i "s|^KEY=.*|KEY='$(echo "302a300506032b6570032100$ELO_KEY" | xxd -r -p | base64)'|" "$out/install.sh"; fi
 cp /tmp/elo-changes.$$ "$out/CHANGES.txt"

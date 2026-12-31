@@ -17,7 +17,7 @@ struct wg_key {
     uint32_t seen[WG_WINDOW / 32];
 };
 struct wg_peer {
-    uint8_t pub[32], ss[32], mac_key[32], cookie_key[32];
+    uint8_t pub[32], ss[32], psk[32], mac_key[32], cookie_key[32];
     uint16_t slot;
     uint8_t alive, hs;
     struct ep ep;

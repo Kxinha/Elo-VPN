@@ -346,6 +346,17 @@ int nl_wg_peer(int ifindex, const uint8_t pub[32], const struct ep *e, uint32_t 
     end(p), end(ps);
     return talk(ge, 0, 0);
 }
+int nl_wg_peer_new(int ifindex, const uint8_t pub[32], const uint8_t psk[32])
+{
+    int r = wg_begin(WG_CMD_SET_DEVICE, 0, ifindex);
+    if (r < 0) return r;
+    struct nlattr *ps = nest(WGDEVICE_A_PEERS), *p = nest(0);
+    put(WGPEER_A_PUBLIC_KEY, pub, 32), put(WGPEER_A_PRESHARED_KEY, psk, 32);
+    end(p), end(ps);
+    r = talk(ge, 0, 0);
+    explicit_bzero(&m, sizeof m);
+    return r;
+}
 int nl_wg_peer_del(int ifindex, const uint8_t pub[32])
 {
     int r = wg_begin(WG_CMD_SET_DEVICE, 0, ifindex);

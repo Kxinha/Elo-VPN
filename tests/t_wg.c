@@ -244,6 +244,30 @@ static void wireguard(void)
     check("none left", wg_top == 0);
 }
 
+/* The second key: both know each other, and only connect when it is the same on both sides. */
+static void second_key(void)
+{
+    static const uint8_t none[32];
+    uint8_t ka[32], kb[32], pa[32], pb[32], one[32], two[32];
+    rnd(ka, 32), rnd(kb, 32), rnd(one, 32), rnd(two, 32);
+    crypto_x25519_public_key(pa, ka), crypto_x25519_public_key(pb, kb);
+    const uint8_t *with[4][2] = {{one, one}, {one, two}, {one, none}, {none, two}};
+    for (int i = 0; i < 4; i++) for (int who = 0; who < 2; who++) { /* also with the other side beginning */
+        wg_init(ka), b_init(kb), nsent = 0, clock_ms += 10000;
+        struct wg_peer *b = wg_add(pb), *a = b_add(pa);
+        b->ep = B, a->ep = A, memcpy(b->psk, with[i][0], 32), memcpy(a->psk, with[i][1], 32);
+        int got = 0;
+        if (who) wg_alive(b, 25, clock_ms), got += to_b(), got += to_a(), got += to_b();
+        else b_alive(a, 25, clock_ms), got += to_a(), got += to_b(), got += to_a();
+        for (int k = 0; k < 40; k++) {
+            clock_ms += 500, wg_timers(clock_ms), got += to_b(), got += to_a(), got += to_b();
+            b_timers(clock_ms), got += to_a(), got += to_b(), got += to_a();
+        }
+        check(i ? "another second key: no connection" : "the same second key", i ? !got && !a->cur.ok && !b->cur.ok && !a->wall && !b->wall : got > 0 && a->cur.ok && b->cur.ok);
+        wg_wipe(), b_wipe();
+    }
+}
+
 /* Two friends with nothing to say, then one of them speaks: how long until
  * it is heard? The clock jumps, so that hours take a moment. */
 static void silence(void)
@@ -414,7 +438,7 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    wireguard(), silence(), filter();
+    wireguard(), second_key(), silence(), filter();
     printf("passed %d, failed %d\n", good, bad);
     return bad > 0;
 }

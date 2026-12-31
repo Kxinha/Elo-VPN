@@ -27,6 +27,7 @@ static char said[1200], told[500];
 void chat_tell(int client, const char *l) { (void)client; line(l), keep(said, sizeof said, l); }
 void chat_notice(const char *l) { keep(told, sizeof told, l); if (strchr(l, '\n') != l + strlen(l) - 1 || strlen(l) > 400) bad++, printf("FAIL notice: %s\n", l); }
 void chat_random(void *p, size_t n) { for (uint8_t *b = p; n--;) *b++ = (uint8_t)rand(); }
+void rnd(void *p, size_t n) { chat_random(p, n); } /* for code.c */
 int64_t chat_mono(void) { return t; }
 int64_t chat_clock(void) { return t; }
 void chat_changed(void) {}

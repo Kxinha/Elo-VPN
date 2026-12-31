@@ -189,14 +189,19 @@ def part_voice():
 def part_chat():
     a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
     result('both know they can talk', A.now['peers'][0]['chat'] and B.now['peers'][0]['chat'])
-    odd = 'oi "Zé" \\\\ \\n fim 😄👨‍👩‍👧 <b>x</b>'; tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n')
+    odd = 'oi "Zé" \\\\ \\n fim 😄👨‍👩‍👧 <b>x</b>'; tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.settimeout(5); tray.recv(999) # the service knows the icon, before the message comes
+    def notices(t, word=None):
+        r, end = '', time.time() + t
+        while time.time() < end and not (word and word in r):
+            tray.settimeout(max(.01, end - time.time()))
+            try: r += tray.recv(9999).decode()
+            except OSError: pass
+        return r
     A.ask(f'say {toB} {odd}'); ok = B.until(lambda w: w.texts()); result('message arrives as written', ok == ['oi "Zé" \\ \n fim 😄👨‍👩‍👧 <b>x</b>'], str(ok))
     result('and the sender knows', bool(A.until(lambda w: [m for m in w.chat.values() if m['state'] == 'sent'])))
-    time.sleep(.3); r = tray.recv(9999).decode(); result('notice for the tray icon', f'msg {toA}\tAna\toi "Zé"' in r, repr(r[-80:]))
+    r = notices(5, '\toi "Zé"'); result('notice for the tray icon', f'msg {toA}\tAna\toi "Zé"' in r, repr(r[-80:]))
     result('counted until it is read', B.until(lambda w: w.now['peers'][0]['unread'] == 1)); B.ask(f'reading {toA}'); result('and then no more', B.until(lambda w: w.now['peers'][0]['unread'] == 0))
-    tray.settimeout(.6); A.ask(f'say {toB} de novo'); B.until(lambda w: len(w.texts()) == 2)
-    try: r = tray.recv(9999).decode()
-    except OSError: r = ''
+    notices(.2); A.ask(f'say {toB} de novo'); B.until(lambda w: len(w.texts()) == 2); r = notices(.6)
     result('no notice for the chat in front', 'msg' not in r and B.now['peers'][0]['unread'] == 0, repr(r))
     n0 = len(B.texts()); A.k.sendall(b''.join(f'say {toB} {i} '.encode() + b'x' * 950 + b'\n' for i in range(12))); B.until(lambda w: len(w.texts()) == n0 + 12); result('a long text at once does not cut the window off', len(B.texts()) == n0 + 12 and [t[:2].strip() for t in B.texts()[n0:]] == [str(i) for i in range(12)], str(len(B.texts()) - n0))
     # a bad line: a third of all packets get lost on the way (two routers), and a third of the answers
@@ -281,18 +286,6 @@ def part_crowd():
     x, y = W[who[1]], W[who[-1]]; y1 = next(p for p in x.now['peers'] if p['name'] == 'PC-' + who[-1]); result('two members far apart talk', x.ask(f'say {y1["id"]} oi') == 'ok' and y.until(lambda w: w.texts() == ['oi']))
     result('and ping', ns('p' + who[1], f"ping -c2 -i.2 -W2 {y1['ip']}", ok=False).count('bytes from') == 2)
     m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
-def befriend():
-    # as that version does it; returns the invitation of before 0.13.0, which anybody could open
-    if st('a').get('code'): elo('a', 'create', 'Antiga'); join('b'); return None
-    elo('a', 'create', 'Antiga'); l = net('a')['code']; elo('b', 'paste', l); elo('a', 'paste', net('b')['code']); return l
-def part_older():
-    # a friend that did not update: OLD=path of its elod
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); befriend(); wait_up(15); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = wait_up(20); time.sleep(3)
-    p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
-    v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
-    if v in ('0.4.0', '0.5.0'): result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
-    else: A, B = Win('a'), Win('b'); result('chat with it', A.ask(f'say {p["id"]} oi') == 'ok' and B.until(lambda w: w.texts() == ['oi']) and B.ask(f'say {st("b")["peers"][0]["id"]} tudo bem') == 'ok' and A.until(lambda w: w.texts() == ['tudo bem']))
-    result('ping works with it too', '4 of 4' in elo('a', 'ping', st('b')['ip']))
 def part_games():
     a, b = up()
     # a game looks for matches with a broadcast on the friends' network; the answer comes to the asking port
@@ -470,8 +463,6 @@ def part_confirm_timeout():
 def part_bridge_join():
     # Ana owns the network. Cid cannot reach Ana at all, even on the first day.
     three()
-    if os.environ.get('OLD_HELPER'):
-        elo('b', 'quit'); time.sleep(.7); start('b', keep=True, elod=os.environ['OLD_HELPER']); ready('b')
     for x, y in ('ac', 'ca'):
         nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
     join('b')
@@ -494,7 +485,7 @@ def part_bridge_join():
     result('owner can deliver approval offline', code.startswith('elo-'))
     if not code.startswith('elo-'): return
     # Ana and Bob have equal length names and the same address families.
-    result('opt-out selects the direct form instead of a helper', direct.startswith('elo-') and len(raw(direct)) == len(raw(code)) + 1)
+    result('opt-out selects the direct form instead of a helper', direct.startswith('elo-') and len(raw(direct)) == len(raw(code)) + 1 - 64) # the card of a helper has its signature
     result('only the owner issues it', elo('b', 'confirm', n, cid, ok=False).startswith('err '))
     result('private to Cid', elo('b', 'paste', code, ok=False).startswith('err ') and b'Bob' not in raw(code))
     import hashlib, base64
@@ -631,16 +622,6 @@ def part_wg_blocked():
     [elo(s, 'retry') for s in 'bc']; l = says('b', 'Cid', 60); p = pr('b', 'Cid')
     result('a port answered, and still no connection', not p['up'] and p.get('answered') is True and p.get('tried', [None])[0] == 'punch', str((p['up'], p.get('tried'), p.get('answered'))))
     result('and it says so in the end', l[-1][1] == 'no_way' and l[-1][0] < 47, str(l))
-def part_relay_old_end(): part_relay_old(True)
-def part_relay_old(end=False):
-    # OLD=an Elo before 0.21.0 in the middle: it would carry, but its person never said yes
-    if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
-    # end: also at one end, and that one does ask it
-    three()
-    for s in 'ac' if end else 'a': elo(s, 'quit'); time.sleep(.7); start(s, keep=True, elod=os.environ['OLD']); ready(s)
-    for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
-    join('b'); join('c'); t = until(lambda: pr('a', 'Bob')['up'] and pr('a', 'Cid')['up'], 30); time.sleep(35)
-    result('an older Elo is not used', t is not None and not pr('b', 'Cid')['up'] and (end or st('a')['carrying'] == 0) and pr('b', 'Ana')['carry'] is None, st('a')['version'])
 def part_bridge_hard(): part_bridge(True)
 def part_bridge_ends():
     far()
@@ -721,7 +702,7 @@ def part_behind_no():
     result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 15) is not None)
 def part_order():
     # the best way first; the next one only when it had its time
-    V = {'pcfw': 1, 'v6': 1}; topo(V, V); nft('inet', f"table inet see {{ chain f {{ type filter hook forward priority -5; ip saddr {WAN['a']} ip daddr {WAN['b']} udp length 64 counter\n}}\n}}")
+    V = {'pcfw': 1, 'v6': 1}; topo(V, V); nft('inet', f"table inet see {{ chain f {{ type filter hook forward priority -5; ip saddr {WAN['a']} ip daddr {WAN['b']} udp length 84 counter\n}}\n}}")
     seen = lambda: int(re.search(r'packets (\d+)', ns('inet', 'nft list table inet see')).group(1))
     start('a', name='Ana'); start('b', name='Bob'); pair(); r = wait_up(15); time.sleep(1); result('IPv6 before IPv4', bool(r) and r[1]['via'] == 'IPv6', f"{r and round(r[0], 1)}s"); result('IPv4 was not even tried', seen() == 0, f'{seen()} packets')
     for s in 'ab': elo(s, 'quit')
@@ -802,26 +783,133 @@ def part_knock():
 def part_secret():
     # the codes: who can read them, and for how long
     three(); r = lambda s, c: elo(s, 'paste', c, ok=False).strip(); inv = lambda c: elo('a', 'invite', net('a')['id'], c, ok=False).strip()
-    b, c = st('b')['code'], st('c')['code']; result('every PC has its own code', b != c and len(raw(b)) == 37, b)
+    b, c = st('b')['code'], st('c')['code']; result('every PC has its own code', b != c and len(raw(b)) == 39, b)
     i = inv(b); x = raw(i); port = st('a')['port'].to_bytes(2, 'big'); hidden = [b'Ana', 'Sexta'.encode(), bytes([5, 5, 5, 5]), bytes([192, 168, 1, 10]), port]
-    result('nothing in the invitation can be read', not any(h in x[:-4] for h in hidden), str([h for h in hidden if h in x])); result('and it is never the same', inv(b) != i)
+    x2 = raw(inv(b)); seen = [h for h in hidden if h in x[:-4] and h in x2[:-4]] # two bytes can be in one of them by chance
+    result('nothing in the invitation can be read', not seen, str(seen)); result('and it is never the same', x2 != x)
     result('another PC cannot open it', r('c', i) == 'err other_code' and not st('c')['nets']); result('not even the owner', r('a', i) == 'err other_code')
     result('the code in the wrong place', r('a', b) == 'err is_code' and inv(st('a')['code']) == 'err own_code' and inv(i) == 'err not_code' and inv('elo-abc') == 'err code')
-    zero = __import__('base64').b32encode((z := bytes([4]) + bytes(32)) + __import__('hashlib').blake2b(z, digest_size=4).digest()).decode().lower().rstrip('='); result('a key that is none is refused', inv('elo-' + zero) == 'err code')
+    zero = __import__('base64').b32encode((z := raw(b)[:3] + bytes(32)) + __import__('hashlib').blake2b(z, digest_size=4).digest()).decode().lower().rstrip('='); result('a key that is none is refused', inv('elo-' + zero) == 'err code')
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); n = st('b')['code']
     result('a new code each time Elo opens', n != b); result('and an invitation for the one of before is dead', r('b', i) == 'err other_code' and not st('b')['nets'])
-    result('no code is saved', not any(raw(v)[1:33].hex() in open(f'{T}/b.state').read() for v in (b, n)))
+    result('no code is saved', not any(raw(v)[3:35].hex() in open(f'{T}/b.state').read() for v in (b, n)))
     elo('b', 'paste', inv(n)); rep = net('b')['code']; y = raw(rep); result('nothing in the reply can be read', not any(h in y[:-4] for h in (b'Bob', bytes([6, 6, 6, 6]), bytes([192, 168, 1, 10]))))
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); result('who already asked can restart', net('b')['state'] == 'joining' and elo('a', 'paste', net('b')['code']) == 'ok\n' and net('a')['asks'][0]['name'] == 'Bob')
     elo('a', 'admit', net('a')['id'], net('a')['asks'][0]['id']); result('and gets in', bool(meet('ab', 15)))
-def part_update():
-    # two that are friends since before, and one updates, then the other: OLD=path of the elod of before
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); leaked = befriend()
-    result('friends with the old one', bool(wait_up(20))); was = [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
-    for s in 'ab':
-        elo(s, 'quit'); time.sleep(.8); start(s, keep=True); r_ = wait_up(25); result(f'{s} updates and nothing changes', bool(r_) and check_ping() == 3 and [(st(x)['ip'], net(x)['id'], net(x)['members']) for x in 'ab'] == was, f'{r_ and round(r_[0], 1)}s')
-    if not leaked: return
-    elo('b', 'leave', net('b')['id']); time.sleep(1); elo('b', 'paste', leaked); result('an old invitation that leaked lets nobody in', elo('a', 'paste', net('b')['code'], ok=False) == 'err old\n' and not net('a')['asks'])
+# ---- the same Elo for everybody: see src/pass.h
+PASS, NEXT, CHANGED, OLDER = (ELOD + x for x in ('-pass', '-next', '-changed', '-old'))
+def change(s, elod): elo(s, 'quit'); time.sleep(.8); start(s, keep=True, elod=elod); return ready(s)
+def friends(elod):
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=elod); start('b', name='Bob', elod=elod); ready('a'), ready('b'); elo('a', 'create', 'Sexta'); join('b')
+    r = wait_up(20); time.sleep(1); return bool(r) and [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
+def kept(): return [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
+def hints(a, b, t=25): return until(lambda: (pr('a', 'Bob')['hint'], pr('b', 'Ana')['hint']) == (a, b), t)
+def nothing(t=6):
+    """no connection in all that time, not even for a moment, and no packet gets through"""
+    e = time.time() + t; up = 0
+    while time.time() < e: up += any(p['up'] for x in 'ab' for p in st(x)['peers']); time.sleep(.1)
+    return not up and check_ping() == 0
+def part_older():
+    # the version of before 0.28.0 as it was published, on both PCs. Then one updates, and the other one later
+    was = friends(OLDER); result('friends with the old one', bool(was), st('a')['version'])
+    change('a', PASS); result('one updates: the old one is told apart', until(lambda: pr('a', 'Bob')['hint'] == 'old_elo') is not None, pr('a', 'Bob')['hint']); result('and does not connect', nothing())
+    code = st('b')['code']; r = elo('a', 'invite', net('a')['id'], code, ok=False).strip(); result('a code of the old one says what it is', r == 'err old_code', r)
+    r = elo('b', 'paste', invite_text(), ok=False).strip(); result('the old one does not take the new ones', r.startswith('err'), r)
+    change('b', PASS); r = wait_up(25); result('the other one updates: together again', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s'); result('same addresses, network and members', kept() == was)
+def invite_text():
+    """an invitation of Ana, for a code that nobody has"""
+    import base64, hashlib
+    b = raw(st('a')['code'])[:3] + bytes([9]) + bytes(31); return elo('a', 'invite', net('a')['id'], 'elo-' + base64.b32encode(b + hashlib.blake2b(b, digest_size=4).digest()).decode().lower().rstrip('=')).strip()
+def part_changed():
+    # a copy that somebody built: the same version, without the pass. And one that was changed to take everybody
+    was = friends(ELOD); result('two copies that somebody built connect', bool(was) and not st('a')['official'])
+    change('a', PASS); result('the one of the project', st('a')['official']); result('each one sees that the other is not the same', hints('other_elo', 'other_elo') is not None, str((pr('a', 'Bob')['hint'], pr('b', 'Ana')['hint']))); result('and they do not connect', nothing())
+    r = [elo('a', 'invite', net('a')['id'], st('b')['code'], ok=False).strip(), elo('b', 'paste', invite_text(), ok=False).strip()]; result('no code of one is good for the other', r == ['err other_elo'] * 2, str(r))
+    change('b', CHANGED); elo('a', 'retry'); elo('b', 'retry'); result('nor with a copy that ignores all that', nothing(20) and pr('a', 'Bob')['hint'] == 'other_elo', pr('a', 'Bob')['hint'])
+    result('it never had a tunnel', not st('a')['peers'][0]['rx'], str(st('a')['peers'][0]['rx']))
+    change('b', PASS); r = wait_up(25); result('with the one of the project again', bool(r) and check_ping() == 3 and kept() == was, f'{r and round(r[0], 1)}s')
+KEY = 'MC4CAQAwBQYDK2VwBCIEIGVsbzogYSBrZXkgb25seSBmb3IgdGhlIHRlc3RzLCAx' # only for the tests: its public half is TEST_KEY in the Makefile
+OTHER = 'MC4CAQAwBQYDK2VwBCIEIA' + 'A' * 42
+def site(v, key=KEY):
+    """the folder of the newest release, as the sites have it"""
+    d = f'{T}/site'; os.makedirs(d, exist_ok=True); open(f'{T}/key', 'w').write(f'-----BEGIN PRIVATE KEY-----\n{key}\n-----END PRIVATE KEY-----\n')
+    open(f'{d}/SHA256SUMS', 'w').write(''.join('0' * 64 + f'  {n}\n' for n in (f'elo-vpn_{v}-1_amd64.deb', f'elo-vpn-{v}-1-x86_64.pkg.tar.zst', f'elo-vpn-{v}.tar.gz', 'CHANGES.txt')))
+    sh(f'openssl pkeyutl -sign -rawin -inkey {T}/key -in {d}/SHA256SUMS -out {d}/SHA256SUMS.sig'); return d
+def release(s, v, key=KEY, spoil=False):
+    """what the window says to the service when the sites have the version v"""
+    d = site(v, key); l = open(f'{d}/SHA256SUMS').read()
+    return elo(s, 'release', (l.replace('9.9.9', '9.9.8') if spoil else l).encode().hex(), open(f'{d}/SHA256SUMS.sig', 'rb').read().hex(), ok=False).strip()
+def part_newer():
+    # Bob updates first. Ana sees it, asks the sites, and from then on has no network until she updates too
+    was = friends(PASS); W = Win('a'); W.said = []; change('b', NEXT); v = st('a')['version']
+    result('a friend with a newer one is told apart', hints('new_elo', 'old_elo') is not None, str((pr('a', 'Bob')['hint'], pr('b', 'Ana')['hint']))); result('the window is asked to look for it', W.until(lambda w: 'look' in w.said, 12), str(W.said)); result('and they do not connect', nothing())
+    j = st('a'); result('the word of a friend closes nothing', j['on'] and not j['must'])
+    r = [release('a', '9.9.9', spoil=True), release('a', '9.9.9', key=OTHER), elo('a', 'release', 'zz', ok=False).strip(), elo('a', 'release', ok=False).strip()]; j = st('a'); result('nor does a list that the releases did not sign', r == ['err signature'] * 4 and j['on'] and not j['must'], str(r))
+    result('an older list changes nothing', release('a', '0.27.0') == 'ok' == release('a', v) and st('a')['on'] and not st('a')['must'])
+    t = time.time(); r = release('a', '9.9.9'); time.sleep(.3); j = st('a'); result('the signed list does: this version is over', r == 'ok' and j['must'] == '9.9.9' and not j['on'] and not j['closes'], str((r, j['must'], j['on'])))
+    result('the network does not open any more', elo('a', 'on', ok=False).strip() == 'err update' and not st('a')['on'] and 'elo0' not in ns('pa', 'ip -br link'))
+    elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=PASS); time.sleep(1); j = st('a'); result('not after a restart either', j['must'] == '9.9.9' and not j['on'], str((j['must'], j['on'])))
+    result('the sites took that version back: it goes on', release('a', v) == 'ok' and ready('a')['on'] and not st('a')['must']); release('a', '9.9.9')
+    change('a', NEXT); r = wait_up(25); j = st('a'); result('with the update: together again', bool(r) and check_ping() == 3 and not j['must'] and kept() == was, f'{r and round(r[0], 1)}s {j["version"]}')
+def part_closes():
+    # a new version comes out while two friends play: the network stays open for a while (6 s here), and says for how long
+    friends(PASS); W = socket.socket(socket.AF_UNIX); W.settimeout(12); W.connect(f'{T}/a.sock'); W.sendall(b'tray\n'); time.sleep(.3); r = release('a', '9.9.9'); j = st('a'); result('still connected, and it says until when', r == 'ok' and j['on'] and 4 <= j['closes'] <= 6 and check_ping() == 3, str(j['closes']))
+    t = until(lambda: not st('a')['on'], 9); result('then it closes', t is not None and 3 < t < 7, str(t)); time.sleep(.6); result('and the friend sees her leave', pr('b', 'Ana')['hint'] == 'left', pr('b', 'Ana')['hint'])
+    said = W.recv(4096).decode().split('\n'); result('the icon knows', any(x.startswith('state 1 1 1 8') for x in said) and any(x.startswith('state 0 ') and x.endswith(' 8') for x in said), str(said))
+def part_look():
+    # no window is open: the icon starts the window program unseen, which asks the sites and tells the service
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=PASS); ready('a'); os.makedirs(f'{T}/bin', exist_ok=True); os.symlink(PASS, f'{T}/bin/elod')
+    def look(d):
+        t = time.time(); r = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', f'PATH={T}/bin:{os.environ["PATH"]}', f'ELO_SOCK={T}/a.sock', f'ELO_UPDATE_URL=file://{d}/', f'{os.path.dirname(ELOD)}/elo-window', '--look'], timeout=60, capture_output=True, text=True)
+        j = st('a'); return r.returncode == 0 and time.time() - t < 15, j['must'], j['on'], (r.stdout + r.stderr)[-300:]
+    r = look(f'{T}/nowhere'); result('no answer from the sites: it goes on', r[:3] == (True, '', True), str(r))
+    r = look(site('9.9.9', OTHER)); result('nor with a list that somebody else signed', r[:3] == (True, '', True), str(r))
+    r = look(site(st('a')['version'])); result('nor when this is the newest one', r[:3] == (True, '', True), str(r))
+    r = look(site('9.9.9')); result('a newer one: this one is over', r[:3] == (True, '9.9.9', False), str(r))
+    r = look(site(st('a')['version'])); result('it was taken back: the network is there again', r[:2] == (True, '') and ready('a')['on'], str(r))
+def part_forged():
+    # Bob is a member, with the right Elo, and lies to Cid about Ana: another name and address for her, and packets that say they are from her
+    three(); join('b'); join('c'); result('three together', bool(meet('abc', 40))); time.sleep(2)
+    ana, cid = pr('b', 'Ana'), pr('b', 'Cid'); under = lambda p: '198.18.' + p['ip'].split('.', 2)[2]; me = {'ip': st('b')['ip'], 'ip6': st('b')['ip6']}
+    line = next(l for l in open(f'{T}/b.state') if l.startswith('card ') and b'Ana'.hex() in l).split(); card, sig = bytes.fromhex(line[1]), bytes.fromhex(line[2]); result('the card of a friend is kept with its signature', len(sig) == 64)
+    newer = lambda c, k=5: c[:8] + (int.from_bytes(c[8:12], 'big') + k).to_bytes(4, 'big') + c[12:]
+    lies = [b'M' + sig + newer(card).replace(b'Ana', b'Eva'), b'M' + sig + newer(card), b'M' + bytes(64) + newer(card), b'M' + newer(card).replace(b'Ana', b'Eva'), b'M', b'M' + sig, b'M' + sig[:32] + newer(card), b'H' + sig + newer(card).replace(b'Ana', b'Eva')]
+    ns('pb', f"""python3 -c "import socket,struct
+s=socket.socket(socket.AF_INET,socket.SOCK_RAW,17)
+for m in {[l.hex() for l in lies]}:
+ m=bytes.fromhex(m); s.sendto(struct.pack('!HHHH',47710,47710,8+len(m),0)+m,('{under(cid)}',0))" """)
+    time.sleep(1); result('what Bob says about Ana does not count', [p['name'] for p in st('c')['peers'] if p['id'] == ana['id']] == ['Ana'] and pr('c', 'Ana')['up'], str([p['name'] for p in st('c')['peers']]))
+    elo('a', 'name', 'Ana Clara'); result('what she says herself does', until(lambda: pr('c', 'Ana Clara')['up'], 8) is not None)
+    # the same packet inside the tunnel, once with his own address and once with hers
+    elo('c', 'allow', 'udp/5555'); log = f'{T}/heard'; open(f'{T}/hear.py', 'w').write(f"import socket\ns=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM); s.bind(('::',5555)); f=open('{log}','a',1)\nwhile 1: d,a=s.recvfrom(99); f.write(d.decode()+' '+a[0]+chr(10))")
+    bg('pc', f'python3 {T}/hear.py', 'hear.log'); time.sleep(.5)
+    open(f'{T}/lie.py', 'w').write(f"""import socket,struct
+def sum16(b): t=sum(struct.unpack('!%dH'%(len(b)//2),b)); t=(t&65535)+(t>>16); return ~((t&65535)+(t>>16))&65535
+mac=lambda m: bytes.fromhex(m.replace(':',''))
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+def go(what,src,to,kind=None):
+ d=what.encode()+b'!'*(len(what)%2); u=struct.pack('!HHHH',4444,5555,8+len(d),0)+d
+ if ':' in src:
+  a,b=socket.inet_pton(10,src),socket.inet_pton(10,to); u=u[:6]+struct.pack('!H',sum16(a+b+struct.pack('!II',len(u),17)+u))+u[8:]; p=struct.pack('!IHBB',6<<28,len(u),17,64)+a+b+u; t=0x86dd
+ else:
+  h=struct.pack('!BBHHHBBH4s4s',69,0,20+len(u),7,0,64,17,0,socket.inet_aton(src),socket.inet_aton(to)); p=h[:10]+struct.pack('!H',sum16(h))+h[12:]+u; t=0x800
+ s.sendto(bytes([8,0,0,0,0,14,16,0])+mac('{cid['mac']}')+mac('{ana['mac']}')+struct.pack('!H',kind or t)+p,('{under(cid)}',47711))
+for _ in range(3): go('own4','{me['ip']}','{cid['ip']}'); go('own6','{me['ip6']}','{cid['ip6']}'); go('her4','{ana['ip']}','{cid['ip']}'); go('her6','{ana['ip6']}','{cid['ip6']}'); go('home','192.168.1.1','{cid['ip']}'); go('self','{cid['ip']}','{cid['ip']}'); go('link','fe80::1','{cid['ip6']}')
+""")
+    ns('pb', f'python3 {T}/lie.py'); time.sleep(.8); got = sorted(set(open(log).read().split('\n')) - {''}); result('a packet counts only with the address of who sent it', got == [f'own4 ::ffff:{me["ip"]}', f'own6 {me["ip6"]}'], str(got))
+    elo('c', 'open', '1'); ns('pb', f'python3 {T}/lie.py'); time.sleep(.8); got = sorted(set(x[:4] for x in open(log).read().split('\n')) - {''}); result('also with the protection off', got == ['own4', 'own6'], str(got))
+    # the list of neighbours was emptied: the PC asks around for the card of a friend, and only the friend may answer for it
+    open(f'{T}/arp.py', 'w').write(f"""import socket,struct
+mac=lambda m: bytes.fromhex(m.replace(':','')); ip=socket.inet_aton; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); m=mac('{pr('a', 'Bob')['mac']}')
+def go(card,src): s.sendto(bytes([8,0,0,0,0,14,16,0])+mac('{cid['mac']}')+m+struct.pack('!HHHBBH',0x806,1,0x800,6,4,1)+card+ip(src)+bytes(6)+ip('{cid['ip']}'),('{under(cid)}',47711))
+for _ in range(3): go(m,'{ana['ip']}'); go(m,'192.168.1.1'); go(mac('{ana['mac']}'),'{me['ip']}'); go(mac('{ana['mac']}'),'{ana['ip']}')
+import sys
+if len(sys.argv)>1: go(m,'{me['ip']}')
+""")
+    near = lambda: dict(re.findall(r'^(10\S+|192\S+) .*?lladdr (\S+)', ns('pc', 'ip neigh show dev elo0'), re.M))
+    ns('pc', 'ip neigh flush dev elo0 nud permanent'); ns('pb', f'python3 {T}/arp.py'); time.sleep(.5); lied = near(); ns('pb', f'python3 {T}/arp.py own'); time.sleep(.5); own = near()
+    result('Bob answers for his own card, and for no other', lied == {} and own == {me['ip']: pr('a', 'Bob')['mac']}, f'{lied} then {own}')
+    result('and everybody still talks to everybody', all(ping_to(x, y) == 2 for x, y in ('ab', 'bc', 'ca')))
 def part_fraud():
     three(); join('b'); meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1) # the list comes a moment after the connection
@@ -1265,13 +1353,6 @@ def part_invite_new():
     elo('a', 'create', 'De novo'); elo('b', 'paste', invite('b', 'a', 1)); t = until(lambda: net('a', 1)['asks'], 60); result('the request arrives, without a reply code', t is not None, f'{t}s' + ('' if t is not None else logs()))
     if t is not None: elo('a', 'admit', net('a', 1)['id'], net('a', 1)['asks'][0]['id'])
     result('and he is in both networks', until(lambda: [n['state'] for n in st('b')['nets']] == ['member'] * 2, 8) is not None and until(lambda: check_ping() == 3, 8) is not None)
-def part_new_port_mixed():
-    engine()
-    # OLD=the version before 0.25.3, at the side with the new port: what worked with it goes on working
-    if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
-    up(); s = 'a' if pr('b', 'Ana')['id'] < pr('a', 'Bob')['id'] else 'b'
-    elo(s, 'quit'); time.sleep(.7); moves(s, port=41000); start(s, keep=True, elod=os.environ['OLD']); ready(s)
-    again('found also when that side has an older Elo', 75); result('it is the older one', st(s)['version'] != st('ab'[s == 'a'])['version'], st(s)['version'])
 def part_open_port():
     engine()
     # Two people and nobody else, and the router of Ana comes back with another address. Bob opened the port of Elo by hand in his: she gets

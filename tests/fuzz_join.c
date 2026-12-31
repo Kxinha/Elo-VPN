@@ -14,6 +14,7 @@ static void who_am_i(uint8_t n)
     me = (struct card){.port = 24601, .n = 1, .stamp = 7};
     memcpy(me.pub, pub, 32), snprintf(me.name, sizeof me.name, "PC %d", n);
     me.c[0].kind = K_V4, ep_parse(&me.c[0].e, "8.8.4.4", 24601);
+    card_sign(&me, key);
 }
 static const char *paste_(const char *s) { static char b[4000]; snprintf(b, sizeof b, "%s", s); return paste(b); }
 int main(void)
@@ -44,7 +45,7 @@ int main(void)
         int n = code_read(b, inv);
         for (int k = rand() % 4; k >= 0; k--) b[1 + rand() % (n - 1)] ^= (uint8_t)(1 << rand() % 8);
         if (rand() % 3 == 0) n = 2 + rand() % (n - 2);
-        if (rand() % 9 == 0) b[0] = (uint8_t)(rand() % 8);
+        if (rand() % 9 == 0) b[0] = (uint8_t)(rand() % 13);
         uint8_t first[BLOB_MAX]; code_read(first, inv);
         if (!memcmp(first, b, (size_t)n)) continue;
         code_write(b, n, x);
@@ -93,7 +94,32 @@ int main(void)
     assert(!a->missing && a->photo && !memcmp(a->photo->rgb, mine_photo->rgb, PHOTO_BYTES) && ask_photo(a) == a->photo);
     ask_clear(a), assert(!paste_(rep) && nets[0].ask[0].used && nets[0].n == 1 && !peers[0].used); /* a reply lets nobody in */
     nets[0].ask[0].refused = 1, on_knock(good[0], len[0], &from), assert(nets[0].ask[0].refused);
-    ask_clear(&nets[0].ask[0]), rnd(nets[0].secret, 16);
+    ask_clear(&nets[0].ask[0]);
+
+    /* the card of a member as others pass it on: nothing in it can be changed */
+    uint8_t m[1 + CARD_SIGNED + 1] = {'M'};
+    who_am_i(2);
+    int cn = 1 + card_signed(&me, m + 1), took = 0;
+    who_am_i(1), net_leave(&nets[0]), assert(!net_create("Rede"));
+    for (int i = 2; i < 4; i++) memset(k, i, 32), crypto_x25519_public_key(nets[0].m[nets[0].n++], k);
+    roster_sign(&nets[0]), peers_sync();
+    struct peer *two = &peers[0], *three = &peers[1];
+    assert(two->used && three->used && two->admitted && !two->card.n);
+    for (int i = 0; i < 20000; i++) {
+        int n = cn;
+        uint8_t *b = malloc(CARD_SIGNED + 2);
+        memcpy(b, m, (size_t)n);
+        for (int j = rand() % 4; j >= 0; j--) b[1 + rand() % (n - 1)] ^= (uint8_t)(1 << rand() % 8);
+        if (rand() % 3 == 0) n = 1 + rand() % (CARD_SIGNED + 1);
+        if (n > cn || !memcmp(b, m, (size_t)cn)) n = cn - 1;
+        b = realloc(b, (size_t)n); /* a read past the end is seen */
+        ctl_in(three->under, b, n), took += two->card.n;
+        free(b);
+    }
+    assert(!took), m[0] = 'H', ctl_in(three->under, m, cn), assert(!two->card.n); /* the third one says that it is the second */
+    m[0] = 'M', ctl_in(three->under, m, cn), assert(!strcmp(two->card.name, "PC 2") && two->card.signed_);
+    printf("cards: 20000 changed ones, %d taken\n", took);
+    net_leave(&nets[0]), nets[0] = owner, peers_sync(), rnd(nets[0].secret, 16);
     on_knock(good[0], len[0], &from), assert(!nets[0].ask[0].used && !strcmp(paste_(rep), "old")); /* cancelled */
     printf("join: 100000 codes and 600000 packets, %d opened, %d let through, photo in %d parts\n", opened, asked, faces);
     net_leave(&nets[0]), free(mine_photo);

@@ -13,7 +13,9 @@
 #include <sys/socket.h>
 #endif
 
-#define ELO_VERSION "0.27.0"
+#ifndef ELO_VERSION /* the tests build another one */
+#define ELO_VERSION "0.28.0"
+#endif
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96
 #define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */
@@ -63,6 +65,7 @@ int nl_wg_device(int ifindex, const uint8_t key[32], uint16_t port);
 #define NL_NO_ADDR 0xffffffffu
 /* e and allowed (0) may be left out, NL_NO_ADDR takes the address away; keepalive < 0 = leave */
 int nl_wg_peer(int ifindex, const uint8_t pub[32], const struct ep *e, uint32_t allowed, int keepalive);
+int nl_wg_peer_new(int ifindex, const uint8_t pub[32], const uint8_t psk[32]); /* psk: the second key, that both sides need too */
 int nl_wg_peer_del(int ifindex, const uint8_t pub[32]);
 typedef void (*wg_cb)(const uint8_t pub[32], const struct ep *e, int64_t handshake, uint64_t rx, uint64_t tx);
 int nl_wg_dump(int ifindex, wg_cb cb);
@@ -93,12 +96,17 @@ struct card {
     uint32_t stamp;        /* seconds since 1970, the newest card wins */
     struct { uint8_t kind; struct ep e; } c[CODE_CAND];
     char name[NAME_MAX_LEN + 1];
+    uint8_t signed_, sig[64]; /* by the PC that it is of: without that nobody passes it on */
 };
 #define CARD_MAX 256
-#define BLOB_MAX 9200 /* signed list of 255 members and up to three contacts */
+#define CARD_SIGNED (64 + CARD_MAX)
+#define BLOB_MAX 9400 /* signed list of 255 members and up to three contacts */
 #define CODE_MAX (16 + (BLOB_MAX + 4) * 8 / 5)
 int card_pack(const struct card *c, uint8_t out[CARD_MAX]);
 int card_unpack(struct card *c, const uint8_t *b, int n);
+void card_sign(struct card *c, const uint8_t key[32]);        /* with the key of this PC */
+int card_signed(const struct card *c, uint8_t out[CARD_SIGNED]); /* the signature, and the card */
+int card_proved(struct card *c, const uint8_t *b, int n);       /* -1 when the PC that it is of did not sign it */
 void code_write(const uint8_t *b, int n, char out[CODE_MAX]);
 int code_read(uint8_t out[BLOB_MAX], const char *text);
 void name_clean(char *s);

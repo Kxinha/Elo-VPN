@@ -171,6 +171,7 @@ signals:
     void group_want(const QString &peer, const QString &net, const QString &key, quint16 port, const QByteArray &token); // a file that I offered
     void group_end(const QString &what, const QString &why);
     void group_joined(const QString &net, const QString &peer); // came into the call that I am in
+    void look(); // time to ask the sites for the newest version
     void plug(const QString &tag, const QString &peer, bool has, bool first); // plug.h: the same plugin is on there too, or no longer
     void door(const QString &tag, const QString &peer, quint16 port, const QByteArray &token);
 private:
@@ -342,6 +343,7 @@ private:
             else if (l.startsWith("plug ")) { auto w = l.split(' '); if (w.size() == 5) emit plug(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), w[3] == "1", w[4] == "1"); }
             else if (l.startsWith("door ")) { auto w = l.split(' '); if (w.size() == 5) emit door(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), quint16(w[3].toInt()), QByteArray::fromHex(w[4])); }
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
+            else if (l == "look") emit look();
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
                 if (l.startsWith("elo-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
@@ -368,6 +370,9 @@ static QString problem(const QString &e)
     if (e == "starting") return T("Elo is still getting ready. Try again in a moment.", "O Elo ainda está se preparando. Tente de novo em instantes.");
     if (e == "own_reply") return T("This is your own reply. Send it to whoever invited you.", "Esta é a sua própria resposta. Mande para quem convidou você.");
     if (e == "old") return T("This reply is for an invitation that is no longer valid. Send a new one.", "Esta resposta é de um convite que não vale mais. Mande um novo.");
+    if (e == "old_code") return T("This code is of an old Elo. Your friend has to update Elo and send a new code.", "Este código é de um Elo antigo. Seu amigo precisa atualizar o Elo e mandar outro código.");
+    if (e == "other_elo") return T("This code is of another Elo. You both need the newest official one, from ", "Este código é de outro Elo. Vocês dois precisam do oficial mais novo, de ") + "github.com/Kxinha/Elo-VPN";
+    if (e == "update") return T("A new version of Elo is out. Update it to connect.", "Saiu uma versão nova do Elo. Atualize para se conectar.");
     if (e == "other") return T("This reply is for a network of somebody else.", "Esta resposta é da rede de outra pessoa.");
     if (e == "already") return T("You are already in this network.", "Você já está nesta rede.");
     if (e == "clash") return T("By rare chance two PCs got the same address. One of them has to reinstall Elo.", "Por um acaso raro, dois PCs ficaram com o mesmo endereço. Um deles precisa reinstalar o Elo.");
@@ -388,8 +393,11 @@ static QString problem(const QString &e)
     if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
     return T("It did not work: ", "Não deu certo: ") + e;
 }
-static QString why(const QString &h)
+static QString why(const QString &h, const QJsonObject &me)
 {
+    if (h == "old_elo") return T("Has an old or changed Elo", "Está com um Elo antigo ou modificado");
+    if (h == "new_elo") return T("Has a newer Elo than yours", "Está com um Elo mais novo que o seu");
+    if (h == "other_elo") return me["official"].toBool() ? T("Has an Elo that is not official", "Está com um Elo não oficial") : T("Your Elo is not official", "O seu Elo não é oficial");
     if (h == "connecting" || h == "starting") return T("Connecting…", "Conectando…");
     if (h == "off") return T("You are disconnected", "Você está desconectado");
     if (h == "left") return T("Offline", "Offline");
@@ -408,11 +416,17 @@ static QString way(const QJsonObject &p)
 }
 static QString ask_help() { return T("The last way is a friend connected to both who lends the Internet: Settings, P2P, Use my connection as a relay.", "A última saída é um amigo conectado aos dois emprestar a internet: Configurações, P2P, Usar minha conexão como relay."); }
 
+// The friend is there, but not with the same Elo: then there is no connection at all.
+static bool apart(const QJsonObject &p) { return !p["up"].toBool() && p["hint"].toString().endsWith("_elo"); }
 // Why there is no direct way to this friend, in a line, and only as much as the
 // service knows. Nothing for who is offline: nobody heard of that PC.
-static QString reason(const QJsonObject &p)
+static QString reason(const QJsonObject &me, const QJsonObject &p)
 {
     bool up = p["up"].toBool(), relay = up && p["via"] == "bridge", lost = !up && p["hint"] == "no_way";
+    if (apart(p)) return p["hint"] == "old_elo" ? T("The Elo there is old, or somebody changed it. That PC needs the newest official one.", "O Elo de lá é antigo, ou alguém o modificou. Aquele PC precisa do oficial mais novo.")
+                       : p["hint"] == "new_elo" ? T("The Elo there is newer. This PC needs the update too.", "O Elo de lá é mais novo. Este PC também precisa da atualização.")
+                       : me["official"].toBool() ? T("The Elo there is not the one of the project. That PC needs the official one.", "O Elo de lá não é o do projeto. Aquele PC precisa do oficial.")
+                                                 : T("The Elo of this PC is not a package of the project, and only connects to others like it.", "O Elo deste PC não é um pacote do projeto, e só se conecta com outros iguais a ele.");
     if (!up && p["hint"] == "both_hard") return T("Both routers change ports for every connection and there is no IPv6 on both sides.", "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.");
     if (!relay && !lost) return {};
     if (p["answered"].toBool()) return T("A port answered, but no direct connection held.", "Uma porta respondeu, mas nenhuma conexão direta se manteve.");
@@ -423,7 +437,9 @@ static QString reason(const QJsonObject &p)
 // needs a friend who lends the Internet, and hardly anybody has one.
 static QString no_direct(const QJsonObject &me, const QJsonObject &p)
 {
-    if (reason(p).isEmpty()) return {};
+    if (reason(me, p).isEmpty()) return {};
+    if (apart(p)) return "<table width='350'><tr><td>" + reason(me, p) + "<br><br>" + T("All friends need the same official version. It is on ", "Todos os amigos precisam da mesma versão oficial. Ela está em ") + "github.com/Kxinha/Elo-VPN<br><br>" +
+        T("An old or changed Elo could do anything on your network, so it does not get in. Networks, friends and addresses stay when it is replaced.", "Um Elo antigo ou modificado poderia fazer qualquer coisa na sua rede, então ele não entra. Redes, amigos e endereços continuam quando ele é trocado.") + "</td></tr></table>";
     static const struct { const char *id, *en, *por; } all[] = {{"lan", "the local network", "a rede local"}, {"router", "the router at home", "o roteador de casa"}, {"ipv6", "IPv6", "IPv6"}, {"ipv6-500", "IPv6 on port 500", "IPv6 pela porta 500"},
         {"punch", "UDP hole punching", "UDP hole punching"}, {"mapped", "the port opened by the router", "a porta aberta pelo roteador"}, {"predict", "port prediction", "previsão de porta"}, {"ports", "256 UDP ports at once", "256 portas UDP de uma vez"}, {"tcp", "TCP", "TCP"}};
     const QJsonArray tried = p["tried"].toArray();
@@ -852,7 +868,7 @@ public:
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
             put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
-            put(QRect(x, y + h, w, h), small, !up && (hint == "both_hard" || hint == "no_way") ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
+            put(QRect(x, y + h, w, h), small, !up && (hint == "both_hard" || hint == "no_way" || apart(d)) ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint, service->now));
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
@@ -1065,7 +1081,7 @@ public:
     }
     void settle()
     {
-        QJsonObject p = friend_of(s, acceptedPeer);
+        const QJsonObject p = friend_of(s, acceptedPeer);
         QString h = p["hint"].toString();
         entered = entered || p["up"].toBool();
         bool trying = p.isEmpty() || h == "connecting" || h == "starting";
@@ -1490,7 +1506,7 @@ public:
         how->setVisible(!detail.isEmpty());
         QJsonObject o = p;
         o["up"] = up;
-        QString text = reason(o);
+        QString text = reason(s->now, o);
         bool same = val["why"]->text() == text && val["why"]->isHidden() == text.isEmpty();
         put("why", text), because->answer(no_direct(s->now, o));
         if (same) return;
@@ -1510,7 +1526,7 @@ public:
         QLocale l;
         avatar->showPeer(s, p);
         title->setText(called(p)), ping->setEnabled(up);
-        sub->setText(up ? T("Online for ", "Online há ") + lasting(qint64(p["for"].toDouble())) : why(on ? p["hint"].toString() : "off"));
+        sub->setText(up ? T("Online for ", "Online há ") + lasting(qint64(p["for"].toDouble())) : why(on ? p["hint"].toString() : "off", s->now));
         put("ip", p["ip"].toString(), p["ip"].toString());
         // the friend says it has one only since 0.5.0
         QString six = p["ip6"].toString();
@@ -1806,23 +1822,17 @@ static void to_front(QWidget *w)
 // ---------------------------------------------------------------- updates
 // Asks GitHub and GitLab for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
-// signature, not the site, decides what is a new version. elo-update checks
-// everything again as root before it installs.
+// signature, not the site, decides what is a new version. The service gets the
+// same list, checks it by itself, and has no network while a newer version is
+// out. elo-update checks everything again as root before it installs.
 class Updater : public QObject {
     Q_OBJECT
 public:
     enum State { Idle, Checking, Latest, Found, Unreachable, Working, Done, Reboot, Failed } state = Idle;
-    QString version, notes, step, trouble; // of the new release
-    explicit Updater(QObject *p) : QObject(p)
-    {
-        daily.setInterval(24 * 3600 * 1000);
-        connect(&daily, &QTimer::timeout, this, [this] { if (automatic()) check(); });
-        daily.start();
-    }
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-    static bool automatic() { return file().value("updates/automatic", true).toBool(); }
-    static void set_automatic(bool on) { file().setValue("updates/automatic", on); }
-    void check()
+    QString version, notes, step, trouble; // of the newest release
+    explicit Updater(QObject *p) : QObject(p) {}
+    static bool newer(const QString &v) { return QVersionNumber::fromString(v) > QVersionNumber::fromString(ELO_VERSION); }
+    void check() // when the window opens, and when the service says that it is time
     {
         if (state == Checking || state == Working || state == Done || state == Reboot) return;
         set(Checking);
@@ -1867,12 +1877,12 @@ public:
     }
 signals:
     void changed();
+    void told(bool ok); // the service has the list
 private:
     friend class Plugins; // the same sites, and the same signature
     struct Release { QString version, dir, by_version; };
     QList<Release> found; // the newest first
     QTemporaryDir dir;
-    QTimer daily;
     int left = 0;
 #ifdef Q_OS_WIN
     bool barred = false; // the antivirus stopped the new version
@@ -1902,8 +1912,8 @@ private:
 #ifdef Q_OS_WIN
     static QString barred_text()
     {
-        return T("The antivirus stopped the new version, and nothing was changed. This can happen by mistake while a version is still new. Your Elo goes on working. Try again in a few hours, or tell us on the project page, github.com/Kxinha/Elo-VPN",
-                 "O antivírus barrou a versão nova, e nada foi mudado. Isso pode acontecer por engano enquanto a versão ainda é nova. O seu Elo continua funcionando. Tente de novo daqui a algumas horas, ou avise na página do projeto, github.com/Kxinha/Elo-VPN");
+        return T("The antivirus stopped the new version, and nothing was changed. This can happen by mistake while a version is still new. Try again in a few hours, or tell us on the project page.",
+                 "O antivírus barrou a versão nova, e nada foi mudado. Isso pode acontecer por engano enquanto a versão ainda é nova. Tente de novo daqui a algumas horas, ou avise na página do projeto.");
     }
 #endif
     static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/elo/elo-update"); }
@@ -1953,14 +1963,22 @@ private:
         if (found.isEmpty()) return set(Unreachable);
         std::stable_sort(found.begin(), found.end(), [](const Release &a, const Release &b) { return QVersionNumber::fromString(a.version) > QVersionNumber::fromString(b.version); });
         found.erase(std::remove_if(found.begin(), found.end(), [v = found[0].version](const Release &x) { return x.version != v; }), found.end());
-        version = found[0].version;
-        if (QVersionNumber::fromString(version) <= QVersionNumber::fromString(ELO_VERSION)) return set(Latest);
+        version = found[0].version, tell();
+        if (!newer(version)) return set(Latest);
         // what is new, only if it is the text that was signed
         fetch(found[0].by_version.arg(version), found[0].dir, {"CHANGES.txt"}, [this](bool ok) {
             QFile f(found[0].dir + "/CHANGES.txt");
             notes = ok && matches(found[0].dir, "CHANGES.txt") && f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.read(20000)).trimmed() : QString();
             set(Found);
         });
+    }
+    void tell()
+    {
+        QStringList a{"release"};
+        for (const char *n : {"/SHA256SUMS", "/SHA256SUMS.sig"})
+            if (QFile f(found[0].dir + n); f.open(QIODevice::ReadOnly)) a << QString::fromLatin1(f.readAll().toHex());
+        if (QString at = qEnvironmentVariable("ELO_SOCK"); !at.isEmpty()) a = QStringList{"--sock", at} + a; // tests
+        run(elod(), a, [this](int code, const QString &) { emit told(!code); });
     }
     static bool matches(const QString &d, const QString &name)
     {
@@ -2000,53 +2018,6 @@ private:
     }
 };
 #include "plugins_ui.h"
-class UpdateDialog : public QDialog {
-public:
-    Updater *u;
-    QLabel *title = label("", look::text, 1.08, true), *sub = label("", look::soft, .95);
-    QPlainTextEdit *notes = new QPlainTextEdit;
-    QProgressBar *bar = new QProgressBar;
-    QPushButton *later = button(T("Later", "Depois")), *go = button(T("Update", "Atualizar"), true);
-    UpdateDialog(Updater *up, QWidget *p) : QDialog(p), u(up)
-    {
-        setWindowTitle(T("Update", "Atualização"));
-        auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(14);
-        auto *c = new Card;
-        notes->setReadOnly(true), notes->setPlainText(u->notes), notes->setFixedHeight(150), notes->setFrameShape(QFrame::NoFrame);
-        bar->setRange(0, 0), bar->setTextVisible(false);
-        c->in->addWidget(title), c->in->addWidget(sub), c->in->addSpacing(4), c->in->addWidget(notes), c->in->addWidget(bar), v->addWidget(c);
-        auto *h = new QHBoxLayout;
-        h->addWidget(later, 1), h->addWidget(go, 1), h->setSpacing(8), v->addLayout(h);
-        connect(later, &QPushButton::clicked, this, &QDialog::reject);
-        connect(go, &QPushButton::clicked, this, [this] { if (u->state == Updater::Done) QCoreApplication::exit(10); else u->install(); });
-        connect(u, &Updater::changed, this, &UpdateDialog::fill);
-        resize(380, 10), fill(), go->setFocus();
-    }
-    void reject() override { if (u->state != Updater::Working && u->state != Updater::Done) QDialog::reject(); } // not in the middle
-    void fill()
-    {
-        auto st = u->state;
-        bool busy = st == Updater::Working, over = st == Updater::Done || st == Updater::Reboot;
-        title->setText(over ? T("Elo was updated", "O Elo foi atualizado") : T("Elo ", "Elo ") + u->version + T(" is available", " está disponível"));
-        tint(sub, st == Updater::Failed ? look::trouble : look::soft);
-#ifdef Q_OS_WIN
-        const QString asks = T(" Windows will ask for permission for elod.exe, which is part of Elo.", " O Windows vai pedir permissão para o elod.exe, que faz parte do Elo.");
-#else
-        const QString asks;
-#endif
-        sub->setText(busy ? u->step : st == Updater::Done ? T("Version ", "A versão ") + u->version + T(" is installed. Elo opens again now.", " está instalada. O Elo abre de novo agora.")
-                     : st == Updater::Reboot ? T("The new version starts when you restart the PC.", "A versão nova começa quando você reiniciar o PC.")
-                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ELO_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos.") + asks);
-        notes->setVisible(!busy && !over && !u->notes.isEmpty()), bar->setVisible(busy);
-        later->setVisible(!busy && st != Updater::Done), go->setVisible(!busy && st != Updater::Reboot);
-        later->setText(st == Updater::Reboot ? T("Close", "Fechar") : T("Later", "Depois"));
-        go->setText(st == Updater::Done ? T("Open again", "Abrir de novo") : st == Updater::Failed ? T("Try again", "Tentar de novo") : T("Update", "Atualizar"));
-        fit_to(this);
-        if (st == Updater::Done) QTimer::singleShot(2500, this, [] { QCoreApplication::exit(10); }); // the tray icon starts the new version
-    }
-};
-
 // The two rings of the icon, drawn here because a theme may not have it.
 class Logo : public QWidget {
 public:
@@ -2061,6 +2032,78 @@ public:
         g.setPen(QPen(QColor(0xf4, 0xf4, 0xf6), 5, Qt::SolidLine, Qt::FlatCap)), g.setBrush(Qt::NoBrush);
         for (auto [c, from] : {std::pair{QPointF(21.47, 27.57), 31.3}, std::pair{QPointF(34.53, 28.43), 211.3}})
             g.drawArc(QRectF(c.x() - 11.5, c.y() - 11.5, 23, 23), int(from * 16), 335 * 16);
+    }
+};
+// All friends need the same Elo. So a newer one is no offer: this page takes the
+// place of the whole window, and only the update leads out of it.
+class UpdatePage : public QWidget {
+public:
+    Service *s;
+    Updater *u;
+    QLabel *title = label("", look::text, 1.25, true), *sub = label("", look::soft), *open = label("", look::text), *head = label(T("What changed", "O que mudou"), look::text, 1, true), *step = label("", look::faint, .93), *site = label("", look::faint, .93);
+    QTextEdit *notes = new QTextEdit;
+    Card *card = new Card;
+    QProgressBar *bar = new QProgressBar;
+    QPushButton *go = button("", true);
+    QElapsedTimer since; // of the last word of the service
+    QTimer clock;
+    UpdatePage(Service *sv, Updater *up) : s(sv), u(up)
+    {
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 22, 18, 14), v->setSpacing(8);
+        for (QLabel *l : {title, sub, open, step, site}) l->setAlignment(Qt::AlignCenter);
+        notes->setReadOnly(true), notes->setObjectName("said"), notes->setFrameShape(QFrame::NoFrame), notes->document()->setDocumentMargin(0), notes->setMinimumHeight(40);
+        notes->viewport()->setAutoFillBackground(false), tint(notes, look::soft);
+        bar->setRange(0, 0), bar->setTextVisible(false);
+        site->setTextFormat(Qt::RichText), site->setTextInteractionFlags(Qt::TextBrowserInteraction), site->setOpenExternalLinks(true);
+        site->setText("<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN'>github.com/Kxinha/Elo-VPN</a>");
+        card->in->addWidget(head), card->in->addWidget(notes, 1);
+        v->addWidget(new Logo(48), 0, Qt::AlignHCenter), v->addSpacing(4), v->addWidget(title), v->addWidget(sub), v->addWidget(open), v->addSpacing(4);
+        v->addWidget(card, 1), v->addStretch(), v->addWidget(bar), v->addWidget(step), v->addWidget(go), v->addWidget(site);
+        connect(go, &QPushButton::clicked, this, [this] {
+            if (replaced() || u->state == Updater::Done) QCoreApplication::exit(10); // the tray icon starts the new version
+            else if (u->state == Updater::Found || u->state == Updater::Failed) u->install();
+            else u->check();
+        });
+        connect(u, &Updater::changed, this, [this] {
+            if (u->state == Updater::Done) QTimer::singleShot(2500, this, [] { QCoreApplication::exit(10); });
+        });
+        clock.setInterval(5000), connect(&clock, &QTimer::timeout, this, &UpdatePage::fill);
+    }
+    // somebody installed it in another way: the service is the new one already, and this window is not
+    bool replaced() const { return Updater::newer(s->now["version"].toString()); }
+    bool needed() const { return replaced() || Updater::newer(u->version) || !s->now["must"].toString().isEmpty(); }
+    void fill()
+    {
+        auto st = u->state;
+        bool busy = st == Updater::Working, asking = st == Updater::Checking, done = st == Updater::Done || st == Updater::Reboot || replaced();
+        const QString to = replaced() ? s->now["version"].toString() : Updater::newer(u->version) ? u->version : s->now["must"].toString();
+        int secs = s->now["closes"].toInt() - int(since.isValid() ? since.elapsed() / 1000 : 0), left = (secs + 59) / 60;
+        title->setText(done ? T("Elo was updated", "O Elo foi atualizado") : T("Update Elo to go on", "Atualize o Elo para continuar"));
+        sub->setText(st == Updater::Reboot ? T("Version %1 starts when you restart the PC.", "A versão %1 começa quando você reiniciar o PC.").arg(to)
+                     : done ? T("Version %1 is installed.", "A versão %1 está instalada.").arg(to)
+                            : T("Version %1 is out, and this one is %2. Friends only connect with the same version.", "Saiu a versão %1, e esta é a %2. Os amigos só se conectam com a mesma versão.").arg(to, ELO_VERSION));
+        open->setText(left > 1 ? T("Your network closes in %1 minutes.", "A sua rede fecha em %1 minutos.").arg(left) : left == 1 ? T("Your network closes in 1 minute.", "A sua rede fecha em 1 minuto.")
+                               : T("Your network stays closed until the update.", "A sua rede fica fechada até a atualização."));
+        open->setVisible(!done && s->alive && (left > 0 || !s->now["on"].toBool()));
+        if (QString t = u->notes; notes->property("have") != t) {
+            QString h;
+            for (const QString &l : t.split('\n', Qt::SkipEmptyParts)) h += "<p style='margin:0 0 8px 0'>" + l.toHtmlEscaped() + "</p>";
+            notes->setProperty("have", t), notes->setHtml(h);
+        }
+        card->setVisible(!done && !u->notes.isEmpty()), bar->setVisible(busy);
+        const QString asks =
+#ifdef Q_OS_WIN
+            T("Windows asks for permission for elod.exe, which is part of Elo.", "O Windows pede permissão para o elod.exe, que faz parte do Elo.");
+#else
+            T("The system asks for your password.", "O sistema pede a sua senha.");
+#endif
+        step->setText(done ? QString() : busy ? u->step : st == Updater::Failed ? u->trouble : st == Updater::Found ? asks
+                      : st == Updater::Unreachable ? T("GitHub and GitLab did not answer. Is there Internet on this PC?", "O GitHub e o GitLab não responderam. Este PC está com internet?") : QString());
+        tint(step, st == Updater::Failed || st == Updater::Unreachable ? look::trouble : look::faint), step->setVisible(!step->text().isEmpty());
+        go->setVisible(st != Updater::Reboot && !busy), go->setEnabled(!asking || done);
+        go->setText(done ? T("Open again", "Abrir de novo") : asking ? T("Checking…", "Verificando…") : st == Updater::Found ? T("Update now", "Atualizar agora") : T("Try again", "Tentar de novo"));
+        if (left > 0 && isVisible()) { if (!clock.isActive()) clock.start(); } else clock.stop();
     }
 };
 
@@ -2082,7 +2125,6 @@ public:
     QWidget *ports = new QWidget;
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
-    Switch *autoup = new Switch;
     QLabel *upstate = label("", look::faint, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
     Switch *asks = new Switch, *embeds = new Switch;
@@ -2214,9 +2256,8 @@ public:
         for (int m : {0, 5, 10, 25, 50, 100}) most->addItem(m ? T("Up to ", "Até ") + QString::number(m) + " Mbit/s" : T("No limit", "Sem limite"), m);
         most->setAccessibleName(T("Most that friends may use of your Internet", "Máximo que os amigos podem usar da sua internet")), most->setToolTip(most->accessibleName());
         auto *d = new Card;
-        d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
-        auto *uh = new QHBoxLayout;
-        uh->setSpacing(8), uh->addWidget(upstate, 1), uh->addWidget(look_now), d->in->addLayout(uh);
+        d->in->addLayout(option(T("Updates", "Atualizações"), T("To connect, all friends need the newest version. Elo looks for it by itself.", "Para se conectar, todos precisam da versão mais nova. O Elo procura sozinho."), look_now));
+        d->in->addWidget(upstate);
         auto *e = new Card;
         e->in->addLayout(option(T("Ask where to save", "Perguntar onde salvar"), T("Off, the files you accept go to this folder.", "Desligado, os arquivos que você aceitar vão para esta pasta."), asks));
         auto *fh = new QHBoxLayout;
@@ -2300,12 +2341,7 @@ public:
         connect(del, &QPushButton::clicked, this, [this] { if (auto *i = list->currentItem()) go("deny " + i->data(Qt::UserRole).toString()); });
         connect(list, &QListWidget::itemSelectionChanged, this, [this] { del->setEnabled(!list->selectedItems().isEmpty()); });
         connect(s, &Service::changed, this, &Settings::fill);
-        connect(autoup, &QAbstractButton::clicked, this, [this] { Updater::set_automatic(!autoup->isChecked()), autoup->set(Updater::automatic()); });
-        connect(look_now, &QPushButton::clicked, this, [this] {
-            if (u->state != Updater::Found && u->state != Updater::Failed) return u->check();
-            auto *q = new UpdateDialog(u, this);
-            q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
-        });
+        connect(look_now, &QPushButton::clicked, u, &Updater::check);
         connect(u, &Updater::changed, this, &Settings::news);
         connect(asks, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("files/ask", !asks->isChecked()), asks->set(Chats::ask()); });
         connect(move_it, &QPushButton::clicked, this, [this] {
@@ -2315,7 +2351,6 @@ public:
             q->open();
         });
         asks->set(Chats::ask()), embeds->set(show_media());
-        autoup->set(Updater::automatic()), news();
         fill(), resize(400, 10), fit(), show_folder();
         setFocusPolicy(Qt::ClickFocus), setFocus(); // no tab marked before the keyboard is used
     }
@@ -2347,16 +2382,14 @@ public:
     void news()
     {
         auto st = u->state;
-        bool there = st == Updater::Found || st == Updater::Failed;
-        upstate->setText(T("Version ", "Versão ") + ELO_VERSION + (st == Updater::Checking ? T(", checking…", ", verificando…") : st == Updater::Latest ? T(", the latest", ", a mais nova")
-                         : st == Updater::Unreachable ? T(", no answer from the sites", ", os sites não responderam") : there ? ", " + u->version + T(" is available", " disponível") : QString()));
-        tabs->setTabText(About, T("About", "Sobre") + (there ? "  \u2022" : "")); // a dot, there is something new here
-        look_now->setText(there ? T("Update…", "Atualizar…") : T("Check now", "Verificar")), look_now->setEnabled(st != Updater::Checking);
+        upstate->setText(T("Version ", "Versão ") + ELO_VERSION + (s->now["official"].toBool() ? T(", official", ", oficial") : T(", not an official package", ", não é um pacote oficial"))
+                         + (st == Updater::Checking ? T("  ·  checking…", "  ·  verificando…") : st == Updater::Latest ? T("  ·  the newest", "  ·  a mais nova") : st == Updater::Unreachable ? T("  ·  no answer from the sites", "  ·  os sites não responderam") : QString()));
+        look_now->setEnabled(st != Updater::Checking);
     }
     void fill()
     {
         const QJsonObject &o = s->now;
-        picture->setEnabled(o.contains("photo"));
+        news(), picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
         help->set(o["meet"].toBool()), help->setEnabled(o.contains("meet"));
         relay->set(o["carry"].toBool()), relay->setEnabled(o.contains("meet"));
@@ -2397,7 +2430,9 @@ public:
     Service *s;
     Updater *u = new Updater(this);
     Chats *chats;
-    QPushButton *newer = button("", false);
+    QStackedLayout *pages = new QStackedLayout(this);
+    QWidget *home = new QWidget;
+    UpdatePage *update; // this version is over: then it is all there is
     Avatar *avatar = new Avatar(32, true);
     Switch *power = new Switch;
     QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *ip6 = label("", look::soft, .95), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
@@ -2417,8 +2452,12 @@ public:
 #endif
         setMinimumSize(310, 400);
         resize(360, fits(this, 580));
-        auto *v = new QVBoxLayout(this);
+        auto *v = new QVBoxLayout(home);
         v->setContentsMargins(0, 0, 0, 0), v->setSpacing(0);
+        pages->addWidget(home), pages->addWidget(update = new UpdatePage(s, u));
+        connect(s, &Service::look, u, &Updater::check);
+        connect(s, &Service::changed, this, [this] { update->since.start(), turn(); });
+        connect(u, &Updater::changed, this, &Window::turn);
 
         auto *g = new QGridLayout;
         g->setContentsMargins(22, 16, 18, 18), g->setHorizontalSpacing(6), g->setVerticalSpacing(1);
@@ -2483,14 +2522,6 @@ public:
         ev->addStretch(), ev->addWidget(empty_title), ev->addWidget(empty_text), ev->addStretch();
         v->addWidget(empty, 1);
 
-        auto *nh = new QHBoxLayout; // only there when a new version is
-        nh->setContentsMargins(14, 8, 14, 0), nh->addWidget(newer), v->addLayout(nh), newer->hide();
-        connect(newer, &QPushButton::clicked, this, [this] { show_dialog(new UpdateDialog(u, this)); });
-        connect(u, &Updater::changed, this, [this] {
-            newer->setText("Elo " + u->version + T(" is available", " está disponível"));
-            newer->setVisible(u->state == Updater::Found || u->state == Updater::Failed);
-        });
-
         auto *bottom = new QHBoxLayout;
         bottom->setContentsMargins(14, 12, 14, 14), bottom->setSpacing(8);
         for (QPushButton *b : {create, join}) b->setMinimumHeight(40), bottom->addWidget(b, 1);
@@ -2514,6 +2545,15 @@ public:
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
         fill();
+    }
+    void turn() // to the update and back
+    {
+        bool now = update->needed();
+        if (now == (pages->currentWidget() == home)) {
+            if (now) for (auto *d : findChildren<QDialog *>(QString(), Qt::FindDirectChildrenOnly)) d->close();
+            pages->setCurrentWidget(now ? static_cast<QWidget *>(update) : home);
+        }
+        if (now) update->fill();
     }
     void copied(const QString &t) { copy_text(t), toast->say(T("Address copied", "Endereço copiado")); }
     void show_dialog(QDialog *d) { d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true), d->open(); }
@@ -2788,6 +2828,14 @@ int main(int argc, char **argv)
     (void)WSAStartup(MAKEWORD(2, 2), &sockets);
 #endif
     if (argc > 2 && !strcmp(argv[1], "--play")) return sounds::play(argv[2]);
+    if (argc > 1 && !strcmp(argv[1], "--look")) { // the icon asks for it when no window is open: which version is the newest one?
+        QCoreApplication app(argc, argv);
+        Updater u(nullptr);
+        QObject::connect(&u, &Updater::told, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+        QObject::connect(&u, &Updater::changed, &app, [&u] { if (u.state == Updater::Unreachable) QCoreApplication::quit(); }, Qt::QueuedConnection);
+        QTimer::singleShot(0, &u, &Updater::check);
+        return app.exec();
+    }
     QApplication app(argc, argv);
     QApplication::setApplicationName("elo");
     QApplication::setApplicationDisplayName("Elo");
@@ -2821,13 +2869,10 @@ int main(int argc, char **argv)
     // the icon starts it so when a friend who needs no question comes in and no window is open
     if (argc > 1 && !strcmp(argv[1], "--serve")) w.chats->only_serve();
     else w.show();
-    if (w.isVisible() && Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
+    if (w.isVisible() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
     // tests: accept the new version without a click (the system still asks for the password)
     if (qEnvironmentVariableIsSet("ELO_UPDATE_GO")) QObject::connect(w.u, &Updater::changed, &w, [&w, once = false]() mutable {
-        if (once || w.u->state != Updater::Found) return;
-        once = true;
-        auto *d = new UpdateDialog(w.u, &w);
-        w.show_dialog(d), d->go->click();
+        if (!once && w.u->state == Updater::Found) once = true, w.update->go->click();
     }, Qt::QueuedConnection);
     // tests: pictures of the window, the add dialog and the settings
     QByteArray shot = qgetenv("ELO_SHOT");
@@ -2873,9 +2918,11 @@ int main(int argc, char **argv)
             b->show();
             for (int i = 0; i < b->tabs->count(); i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-p2p", "-plugins", "-about"}[i] + ".png");
             b->close();
-            w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
-            auto *c = new UpdateDialog(w.u, &w);
-            c->show(), c->grab().save(d + "-update.png");
+            w.u->state = Updater::Found, w.u->version = QString("0.%1.0").arg(QVersionNumber::fromString(ELO_VERSION).minorVersion() + 1), w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted, and a port that is already in it says so.\nCorrections in the Portuguese texts.";
+            w.s->now["closes"] = 840, emit w.s->changed(), QApplication::processEvents(), w.grab().save(d + "-update.png");
+            w.s->now["closes"] = 0, w.s->now["on"] = false, w.u->state = Updater::Working, w.u->step = T("Downloading…", "Baixando…"), emit w.s->changed(), QApplication::processEvents(), w.grab().save(d + "-update-working.png");
+            w.u->state = Updater::Failed, w.u->trouble = T("The download did not finish. Try again in a moment.", "O download não terminou. Tente de novo daqui a pouco."), w.resize(w.minimumSize()), emit w.s->changed(), QApplication::processEvents(), w.grab().save(d + "-update-small.png");
+            w.u->state = Updater::Done, w.resize(360, 580), emit w.s->changed(), QApplication::processEvents(), w.grab().save(d + "-update-done.png");
         }
         QApplication::quit();
     });
