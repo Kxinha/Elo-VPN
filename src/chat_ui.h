@@ -227,6 +227,7 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
 struct Item {
     QString key, text, file, screen, state, why;
     QString remote;          // the use of a PC: "0", or what this friend may use without a question
+    bool wish = false, admin = false; // of that: asked for also as administrator; this PC allows it now
     QString path;            // where the file is on this PC
     QString net;             // of a group: the key then begins with whose it is
     int reach = 0, got = 0;  // a file of mine in a group: who was told of it, and who has it
@@ -440,7 +441,7 @@ public:
     {
         const QString &st = i->state;
         bool wait = st == "wait", going = st == "going", use = !i->remote.isEmpty(), always = use && i->remote != "0";
-        QString t = wait ? (i->mine ? T("waiting for the yes", "esperando aceitar") : !use ? T("wants to show you", "quer mostrar para você") : always ? T("coming in…", "entrando…") : T("wants to use your PC", "quer usar o seu PC")) + (i->screen.contains("sound") ? T(", with sound", ", com som") : QString())
+        QString t = wait ? (i->mine ? T("waiting for the yes", "esperando aceitar") : !use ? T("wants to show you", "quer mostrar para você") : always ? T("coming in…", "entrando…") : i->wish ? T("wants to use your PC as administrator", "quer usar o seu PC como administrador") : T("wants to use your PC", "quer usar o seu PC")) + (i->screen.contains("sound") ? T(", with sound", ", com som") : QString())
                   : going ? (use ? i->mine ? T("you are using it", "você está usando") : T("using this PC", "usando este PC") : i->mine ? T("live", "ao vivo") : T("watching", "assistindo"))
                   : st == "refused" ? (i->mine ? T("refused", "recusado") : T("you refused", "você recusou"))
                   : st == "lost" ? T("nobody is signed in on that PC", "ninguém está com a sessão aberta nesse PC")
@@ -731,6 +732,9 @@ public:
         ItemP item;                    // of the request
         int can = 0;                   // what may be used
         bool heard = false;            // the sound of this PC goes there
+        std::shared_ptr<control::Admin> admin; // Windows: the helper for what belongs to the administrator, while that is allowed
+        bool brings = false;           // it is on its way
+        control::Owner::Did did;       // what the person here does, for the owner below and for that helper
         bool asks = false;             // the desktop wants to hear a yes again
         std::atomic<bool> first{true}; // whoever sits here comes before the friend
         bool waits = false;            // and is doing something now, as the friend was told
@@ -748,7 +752,7 @@ public:
             quiet.setSingleShot(true), job->puppet = std::make_shared<control::Puppet>();
             ear->out = [j = job.get()](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); };
         }
-        ~Serve() { owner.reset(), pads.reset(), job->stop = true, job->puppet->allow(0), job->shows({}), ear.reset(); }
+        ~Serve() { owner.reset(), pads.reset(), admin ? admin->end() : void(), job->stop = true, job->puppet->allow(0), job->shows({}), ear.reset(); }
         void hear() // the talk apps bring the voice of the friend back: without them, where the system can
         {
             QString why;
@@ -757,7 +761,11 @@ public:
         }
     };
     std::unique_ptr<Serve> serving;
-    void ask_control(const QString &peer);                              // may I use that PC?
+    void ask_control(const QString &peer, bool admin = false);          // may I use that PC?
+    void ask_control(const QString &peer, QWidget *at, std::function<void()> then); // the same, and how, when there is a choice
+    // This friend may also use what belongs to the administrator here, always or for this time: Windows asks the person
+    void allow_admin(QWidget *over, const QString &peer, const QString &key, std::function<void(bool)> done);
+    void deny_admin(const QString &peer, const QString &key) { s->send("admin off " + peer + (key.isEmpty() ? QString() : " " + key)); }
     bool uses(const QString &peer) const                                // I am doing it. Two who use each other would send every key round and round
     {
         for (const ItemP &i : all.value(peer)) if (!i->remote.isEmpty() && i->mine && i->job && i->open()) return true;
@@ -796,6 +804,7 @@ public:
 private:
     void show_this(const Capture::Want &w);
     void bring(bool again);
+    void rights();
     void tell_facts();
     void waiting();
     void use(const QString &peer, const ItemP &i, quint32 to, quint16 port, const QByteArray &token);
@@ -841,7 +850,7 @@ public:
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(6), head->addWidget(avatar), head->addSpacing(4), head->addLayout(h, 1);
         h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), head->addWidget(far_), head->addWidget(words), head->addWidget(shut);
         for (Glyph *g : {phone, screen_, far_}) g->setFocusPolicy(Qt::TabFocus);
-        connect(far_, &QAbstractButton::clicked, this, [this] { c->ask_control(id); });
+        connect(far_, &QAbstractButton::clicked, this, [this] { c->ask_control(id, far_, {}); });
         connect(screen_, &QAbstractButton::clicked, this, [this] { c->mine ? c->ask_change(this) : c->ask_share(id, this); });
         bar = new CallBar(c->voice, id);
         for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus); // they go away: the cursor stays in the text
@@ -987,7 +996,7 @@ public:
     {
         if (c->serving && c->serving->peer == id) {
             const ItemP &i = c->serving->item;
-            used_text->setText(i->began.isValid() ? T("Using this PC", "Usando este PC") + "  ·  " + minutes(i->began.elapsed() / 1000) : T("Remote access", "Acesso remoto") + "  ·  " + T("starting", "iniciando"));
+            used_text->setText(i->began.isValid() ? (c->serving->admin ? T("Using this PC as administrator", "Usando este PC como administrador") : T("Using this PC", "Usando este PC")) + "  ·  " + minutes(i->began.elapsed() / 1000) : T("Remote access", "Acesso remoto") + "  ·  " + T("starting", "iniciando"));
             used_text->setToolTip(c->serving->can ? T("May use: ", "Pode usar: ") + RemoteView::names_of(c->serving->can) : T("May only watch", "Pode só assistir"));
         }
         if (!c->mine || c->mine->peer != id) return;
@@ -1074,7 +1083,7 @@ inline void Chats::said(const QJsonObject &o)
         i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->file = o["file"].toString(), i->screen = o["screen"].toString(), i->remote = o["remote"].toString(), i->at = qint64(o["at"].toDouble()), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
         if (l.size() > 500 && !l[0]->open()) l.removeFirst();
     }
-    was = i->state, i->state = o["state"].toString();
+    was = i->state, i->state = o["state"].toString(), i->wish = o["wish"].toBool(), i->admin = o["admin"].toBool();
     placed(i, o, key, "path " + peer + " " + key);
     if (i->mine && i->state == "going" && was != "going" && o.contains("token")) { // accepted: call the window of the friend
         quint32 to = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
@@ -1092,6 +1101,7 @@ inline void Chats::said(const QJsonObject &o)
     }
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
     changed(peer, i);
+    if (serving && serving->item == i) rights();
     if (!i->mine && i->state == "wait" && i->remote > "0" && !i->job) serve(peer, i, i->remote.toInt(), remote::file().value("remote/sound", true).toBool(), remote::first()); // the person said yes to this friend long ago
     leave();
 }
@@ -1377,12 +1387,21 @@ inline void Chats::watch(const QString &peer, const ItemP &i, std::function<void
 }
 
 // -------------------------------------------------------------- the use of a PC
-inline void Chats::ask_control(const QString &peer)
+inline void Chats::ask_control(const QString &peer, QWidget *at, std::function<void()> then)
+{
+    const QJsonObject f = friend_of(s, peer);
+    if (!f["admin"].toBool()) return ask_control(peer), then ? then() : void();
+    auto *m = new QMenu(at);
+    m->setAttribute(Qt::WA_DeleteOnClose), m->setWindowFlag(Qt::FramelessWindowHint), m->setAttribute(Qt::WA_TranslucentBackground);
+    for (bool as : {false, true}) connect(m->addAction(remote::name_of(f, as)), &QAction::triggered, this, [this, peer, as, then] { ask_control(peer, as), then ? then() : void(); });
+    m->popup(at->mapToGlobal(QPoint(0, at->height() + 4)));
+}
+inline void Chats::ask_control(const QString &peer, bool admin)
 {
     if (serving && serving->peer == peer) return complain(peer, T("This friend is using your PC now. One of you at a time.", "Este amigo está usando o seu PC agora. Um de cada vez."));
     QByteArray k(8, 0);
     QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(k.data()), reinterpret_cast<quint32 *>(k.data() + 8));
-    s->send("control " + peer + " " + k.toHex(), [this, peer](const QString &e) {
+    s->send("control " + peer + " " + k.toHex() + (admin ? " 1" : ""), [this, peer](const QString &e) {
         if (!e.isEmpty()) complain(peer, e == "busy" ? T("You already asked, or are using that PC.", "Você já pediu, ou está usando esse PC.") : problem(e));
     });
 }
@@ -1405,16 +1424,21 @@ inline void Chats::ask_serve(const QString &peer, const ItemP &i, QWidget *over)
     if (serving) return complain(peer, T("Somebody is using this PC already.", "Alguém já está usando este PC."));
     if (uses(peer)) return complain(peer, T("You are using the PC of this friend now. Leave it first.", "Você está usando o PC deste amigo agora. Saia dele antes."));
     if (!Capture::possible(&why)) return complain(peer, why);
-    auto *d = new ControlDialog(over, called(friend_of(s, peer)), remote::usual(), remote::file().value("remote/sound", true).toBool(), remote::first(), false);
+    auto *d = new ControlDialog(over, called(friend_of(s, peer)), remote::usual(), remote::file().value("remote/sound", true).toBool(), remote::first(), false, i->wish);
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
-    d->go = [this, peer, i](int can, bool sound, bool first) { serve(peer, i, can, sound, first); };
+    d->go = [this, d, peer, i](int can, bool sound, bool first) {
+        if (i->admin && !d->admin->isChecked()) deny_admin(peer, i->key); // a yes to Windows, and then another mind
+        serve(peer, i, can, sound, first);
+    };
+    d->as_admin = [this, d, peer, key = i->key](bool on, std::function<void(bool)> done) { on ? allow_admin(d, peer, key, done) : deny_admin(peer, key); };
     connect(s, &Service::changed, d, [d, i] { if (i->state != "wait") d->reject(); }); // the friend gave up meanwhile
     d->open();
 }
 inline void Chats::ask_serving(QWidget *over)
 {
     if (!serving) return;
-    auto *d = new ControlDialog(over, called(friend_of(s, serving->peer)), serving->can, serving->heard, serving->first, true);
+    auto *d = new ControlDialog(over, called(friend_of(s, serving->peer)), serving->can, serving->heard, serving->first, true, serving->item->admin);
+    d->as_admin = [this, d, peer = serving->peer, key = serving->item->key](bool on, std::function<void(bool)> done) { on ? allow_admin(d, peer, key, done) : deny_admin(peer, key); };
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
     d->go = [this, i = serving->item](int can, bool sound, bool first) {
         if (!serving || serving->item != i) return;
@@ -1458,7 +1482,7 @@ inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool soun
     // Whoever sits here, from the threads that look at it. The key that throws the
     // friend out works at once, whatever the window is doing.
     QObject::connect(&v.quiet, &QTimer::timeout, &v.quiet, [this] { waiting(); });
-    v.owner.reset(control::Owner::make([this, x = &v, w = std::weak_ptr<ScreenJob>(v.job)](bool alarm) {
+    v.did = [this, x = &v, w = std::weak_ptr<ScreenJob>(v.job)](bool alarm) {
         if (alarm) x->job->stop = true, x->job->puppet->allow(0);
         else if (!x->first || !x->job->puppet->here()) return;
         QMetaObject::invokeMethod(qApp, [this, alarm, w] {
@@ -1467,7 +1491,8 @@ inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool soun
             if (!alarm) return waiting();
             s->send("out " + serving->peer), unserve(); // the icon says it, also with no window open
         }, Qt::QueuedConnection);
-    }));
+    };
+    v.owner.reset(control::Owner::make(v.did));
     comes_first(first);
     if (control::Owner::possible()) QTimer::singleShot(8000, this, [this, w = std::weak_ptr<ScreenJob>(v.job)] { // the dialog promised it
         auto j = w.lock();
@@ -1508,12 +1533,14 @@ inline void Chats::bring(bool again)
     c->ready = [this, c](bool) {
         if (!serving || serving->next.get() != c) return;
         auto &w = *serving;
-        const bool first = !w.from;
-        w.from = std::move(w.next), w.asks = false, w.job->shows(w.from), tell_facts();
-        if (!first) return;
+        const std::shared_ptr<Capture> old = std::move(w.from);
+        w.from = std::move(w.next), w.asks = false, w.job->shows(w.from); // what the friend holds is let go by the old one
+        if (old) old->admin({});
+        w.from->admin(w.admin), tell_facts();
+        if (old) return;
         if (!w.from->hands() && w.can & (control::Mouse | control::Keys)) complain(w.peer, T("This desktop does not let a program move the mouse or type, so your friend can only watch.", "Este ambiente não deixa um programa mexer no mouse nem digitar, então o seu amigo só consegue assistir."));
         w.hear(), w.awake = std::make_unique<Awake>(T("A friend is using this PC", "Um amigo está usando este PC"));
-        if (Presence::can()) w.sign = std::make_unique<Presence>(called(friend_of(s, w.peer)), [this] { unserve(); });
+        if (Presence::can()) w.sign = std::make_unique<Presence>(called(friend_of(s, w.peer)), [this] { unserve(); }, bool(w.admin));
         open_door(w.peer, w.item, w.job, [k = std::weak_ptr<ScreenJob>(w.job)](Job &, int door, quint32 from) {
             auto j = k.lock();
             return j ? serve_screen(j, door, from) : (hang_up(door), Job::Broken);
@@ -1523,6 +1550,46 @@ inline void Chats::bring(bool again)
     // GNOME ends it when a screen that it showed is turned off, and asks again. The friend has the last picture until then
     if (again) QTimer::singleShot(2500, this, [this, w = std::weak_ptr<Capture>(v.next)] { if (auto n = w.lock(); n && serving && serving->next == n) serving->asks = true, tell_facts(); });
 }
+// What belongs to the administrator of this PC too, or not any more. The service
+// brings the helper for it, and only while the person allows it.
+inline void Chats::rights()
+{
+#ifdef Q_OS_WIN
+    auto &v = *serving;
+    const ItemP i = v.item;
+    auto has = [this](const std::shared_ptr<control::Admin> &a) {
+        auto &w = *serving;
+        if (w.admin == a) return;
+        if (w.from) w.from->admin(a);
+        if (w.admin) w.admin->end();
+        w.admin = a;
+        if (w.sign) static_cast<Presence *>(w.sign.get())->admin(bool(a));
+        tell_facts(), emit s->changed();
+    };
+    if (!i->admin) return has({});
+    if (v.admin || v.brings || i->state != "going") return;
+    v.brings = true;
+    s->send("admin hands " + v.peer + " " + i->key, [this, i, has](const QString &e) {
+        // its pipes are open in this program by now, whatever happened meanwhile: they have to be closed again
+        const bool here = serving && serving->item == i;
+        auto stopped = [this, i] {
+            QMetaObject::invokeMethod(qApp, [this, i] {
+                if (!serving || serving->item != i || !i->admin) return;
+                deny_admin(serving->peer, i->key), complain(serving->peer, T("The administrator access ended by itself. You can allow it again.", "O acesso de administrador parou sozinho. Você pode liberar de novo."));
+            }, Qt::QueuedConnection);
+        };
+        const auto a = !e.isEmpty() && e[0].isDigit() ? control::Admin::make(e.toStdString(), here ? serving->did : control::Owner::Did(), stopped) : nullptr;
+        if (!here) return;
+        serving->brings = false;
+        if (i->admin && a) return has(a);
+        if (i->admin) deny_admin(serving->peer, i->key), complain(serving->peer, T("Windows did not let Elo go on as administrator, so your friend uses this PC without it.", "O Windows não deixou o Elo seguir como administrador, então o seu amigo usa este PC sem isso."));
+    });
+#endif
+}
+inline void Chats::allow_admin(QWidget *over, const QString &peer, const QString &key, std::function<void(bool)> done)
+{
+    remote::as_admin(over, peer + (key.isEmpty() ? QString() : " " + key), std::move(done));
+}
 // what the friend sees of this PC beside the picture
 inline void Chats::tell_facts()
 {
@@ -1530,7 +1597,8 @@ inline void Chats::tell_facts()
     auto &v = *serving;
     QJsonArray shapes;
     for (QSize z : v.from->screens()) shapes.append(QJsonArray{z.width(), z.height()});
-    QJsonObject o{{"can", v.from->hands() ? v.can : v.can & control::Pad}, {"screens", shapes}, {"screen", v.from->screen()}, {"pads", control::PadsOut::possible()}, {"barred", v.from->barred()},
+    const int bars = v.from->barred(); // the versions before 0.27.0 only know whether
+    QJsonObject o{{"can", v.from->hands() ? v.can : v.can & control::Pad}, {"screens", shapes}, {"screen", v.from->screen()}, {"pads", control::PadsOut::possible()}, {"barred", bars != Capture::Open}, {"bars", bars}, {"admin", bool(v.admin)},
                   {"height", v.job->height.load()}, {"fps", v.job->fps.load()}, {"share", v.job->share.load()}, {"sound", v.heard}, {"asks", v.asks}, {"wait", v.waits}};
     v.job->state(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }

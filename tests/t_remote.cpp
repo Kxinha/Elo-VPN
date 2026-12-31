@@ -121,6 +121,215 @@ struct FakeGrip : control::Grip {
     bool lock(bool on) override { return locked = on, true; }
 };
 control::Grip *control::Grip::make(QWindow *) { return new FakeGrip; }
+// t_remote rights: what only Windows has, so no PC of the lab, with a made up
+// service and what both do in this one process. A friend asks for the PC also as
+// administrator, Windows asks the person, and the sign over everything, which the
+// friend sees in the picture and may press.
+static int rights(QApplication &app)
+{
+    QTemporaryDir folder;
+    const QString sock = folder.filePath("s"), id = "a1b2c3d4";
+    QStringList sent;           // what the window told the service
+    QProcess service;
+    QObject::connect(&service, &QProcess::readyReadStandardOutput, &app, [&] { while (service.canReadLine()) sent << QString::fromUtf8(service.readLine()).trimmed(); });
+    service.start("python3", {"tests/fake_service.py", sock, "full"});
+    OK("a made up service", until([&] { return QFile::exists(sock); }));
+    QStandardPaths::setTestModeEnabled(true), qputenv("ELO_SOCK", sock.toUtf8());
+    diary = folder.filePath("diary"), made_far = [] { return new Desk; };
+    look::dress(app), app.setQuitOnLastWindowClosed(false);
+    remote::file().clear(), remote::has_admin = true;
+    QString asked;              // what Windows asks the person about, and the answer
+    std::function<void(bool)> windows;
+    remote::as_admin = [&](QWidget *over, const QString &what, std::function<void(bool)> done) { asked = what, windows = [o = QPointer<QWidget>(over), done](bool yes) { if (o) done(yes); }; };
+    Window w;
+    Chats &c = *w.chats;
+    w.show();
+    until([&] { return w.s->now["peers"].toArray().size() > 2; }), QTest::qWait(300);
+    auto know = [&](const QString &who, const QJsonObject &news) { // the service says this of that friend from now on
+        QJsonArray l = w.s->now["peers"].toArray();
+        for (qsizetype n = 0; n < l.size(); n++) if (QJsonObject o = l[n].toObject(); o["id"] == who) { for (auto i = news.begin(); i != news.end(); ++i) o[i.key()] = i.value(); l[n] = o; }
+        w.s->now["peers"] = l, w.s->now["ip"] = "127.0.0.1", emit w.s->changed(); // and a door can open there
+    };
+    auto key = [](int n) { return QString("%1").arg(n, 16, 16, QChar('0')); };
+    auto tell = [&](int n, const char *state, const QJsonObject &more = {}) { // and this of a request
+        QJsonObject o{{"peer", id}, {"key", key(n)}, {"mine", false}, {"at", 1.7982e12 + n}, {"state", state}, {"remote", "0"}};
+        for (auto i = more.begin(); i != more.end(); ++i) o[i.key()] = i.value();
+        emit w.s->chat(o);
+    };
+    auto went = [&](const QString &like) { const QRegularExpression r("^" + like + "$"); return until([&] { return !sent.filter(r).isEmpty(); }, 2000); };
+    auto shot = [&](QWidget *x, const char *n) { if (x && qEnvironmentVariableIsSet("ELO_SCREEN_SHOT")) QTest::qWait(60), x->grab().save(qEnvironmentVariable("ELO_SCREEN_SHOT") + "/rights-" + n + ".png"); };
+    auto shown = [](QWidget *x, const QString &t) { for (auto *l : x ? x->findChildren<QLabel *>() : QList<QLabel *>()) if (l->isVisible() && l->text().contains(t)) return true; return false; };
+    auto menu = [&] { QMenu *m = nullptr; until([&] { m = qobject_cast<QMenu *>(QApplication::activePopupWidget()); return m && m->isVisible(); }, 1000); return m; };
+    auto names = [](QMenu *m) { QStringList l; for (QAction *a : m ? m->actions() : QList<QAction *>()) l << a->text(); return l.join(", "); };
+    auto pick = [](QMenu *m, int n) { if (m) m->actions().at(n)->trigger(), m->close(); };
+    const QString one = "control " + id + " [0-9a-f]{16}";
+
+    // I ask
+    c.show(id);
+    ChatWindow *k = c.windows[id];
+    know(id, {{"admin", false}}), k->far_->click();
+    OK("a PC with nothing to choose is asked at once", went(one) && !QApplication::activePopupWidget());
+    sent.clear(), know(id, {{"admin", true}}), k->far_->click();
+    QMenu *m = menu();
+    OK("one that has Windows: with or without the administrator", names(m) == "Ask for remote access, Ask for access as administrator" && sent.filter("control").isEmpty(), names(m));
+    shot(m, "menu"), pick(m, 0);
+    OK("without", went(one));
+    sent.clear(), k->far_->click(), pick(menu(), 1);
+    OK("with", went(one + " 1"));
+    know(id, {{"lets", true}}), k->far_->click(), m = menu();
+    OK("and where I may come in at any time", names(m) == "Use this PC, Ask for access as administrator", names(m));
+    m ? void(m->close()) : void(), know(id, {{"lets", false}});
+
+    // a friend asks for this PC
+    auto dialog = [&]() -> ControlDialog * { ControlDialog *d = nullptr; until([&] { for (auto *x : k->findChildren<QDialog *>()) if (auto *y = dynamic_cast<ControlDialog *>(x); y && y->isVisible()) d = y; return !!d; }, 3000); return d; };
+    auto accept = [&](int n) { auto *b = dynamic_cast<FileBubble *>(k->shown.value(key(n))); if (b) b->yes->click(); return b ? dialog() : nullptr; };
+    const QRect desk_ = w.screen()->availableGeometry();
+    auto inside = [&](QWidget *x) { return x->frameGeometry().top() >= desk_.top() && x->frameGeometry().bottom() <= desk_.bottom(); };
+    k->move(900, desk_.bottom() - 400); // the question grows over its lower end
+    tell(100, "wait", {{"wish", true}});
+    OK("the request says as what", until([&] { return shown(k->shown.value(key(100)), "wants to use your PC as administrator"); }, 2000));
+    shot(k, "asked");
+    QPointer<ControlDialog> d = accept(100);
+    if (!d) return ok("the question", false), 1;
+    OK("so does the question, and it is marked already", d->admin->isVisible() && d->admin->isChecked() && shown(d, "Bob asks for it. Answers when Windows") && !d->refused->isVisible());
+    OK("with its buttons on the screen", until([&] { return inside(d); }, 1000), QString("%1 to %2 of %3").arg(d->frameGeometry().top()).arg(d->frameGeometry().bottom()).arg(desk_.bottom()));
+    shot(d, "accept"), d->yes->click();
+    OK("Let in: first Windows asks, about this friend and this time", asked == id + " " + key(100) && d->isVisible() && !d->yes->isEnabled() && !d->admin->isEnabled() && d->yes->text() == "Answer Windows…" && !c.serving, asked);
+    shot(d, "answer"), windows(false);
+    OK("no: nobody is in, and it is off", d && d->isVisible() && !d->admin->isChecked() && d->refused->isVisible() && d->yes->isEnabled() && d->yes->text() == "Let in" && !c.serving && inside(d), QString("%1 to %2 of %3").arg(d->frameGeometry().top()).arg(d->frameGeometry().bottom()).arg(desk_.bottom()));
+    shot(d, "refused"), asked.clear(), sent.clear(), d->yes->click();
+    OK("then without it, and nothing is asked", asked.isEmpty() && until([&] { return c.serving && c.serving->from && c.serving->sign; }) && went("take " + id + " " + key(100) + " \\d+ [0-9a-f]{32}") && until([&] { return !d; }));
+    if (!c.serving || !c.serving->sign) return 1;
+    tell(100, "going");
+
+    // the sign, and who presses in it
+    QPointer<Presence> p = static_cast<Presence *>(c.serving->sign.get());
+    const QRect all = p->screen()->availableGeometry(), open = p->geometry();
+    auto theirs = [&] { static const uint8_t b[] = {'b', 0, 1, 'b', 0, 0}; auto &q = *c.serving->job->puppet; q.use(c.serving->from->hands()), q.feed(b, sizeof b, [](char) {}); };
+    OK("the sign says who, beside the middle", p->isVisible() && p->text->text() == "Bob is using this PC" && p->keys->isVisible() && p->fold->isVisible() && !p->dot->isVisible() && open.x() > all.center().x() + 100 && all.contains(open), QString("%1 %2 %3 x %4").arg(open.x()).arg(open.y()).arg(open.width()).arg(open.height()));
+    shot(p, "sign"), p->fold->click();
+    OK("hidden: only a dot at the edge is left", p->isVisible() && p->dot->isVisible() && !p->text->isVisible() && !p->halt->isVisible() && !p->fold->isVisible() && p->width() < 60 && p->height() < 24 && p->y() == all.y() && open.x() < p->x() && p->geometry().right() < open.right(), QString("%1 %2 %3 x %4").arg(p->x()).arg(p->y()).arg(p->width()).arg(p->height()));
+    shot(p, "dot"), p->dot->click();
+    OK("and it comes back where it was", p->geometry() == open && p->text->isVisible() && p->halt->isVisible() && p->fold->isVisible() && !p->dot->isVisible());
+    theirs(), p->halt->click(), QTest::qWait(50);
+    OK("the friend presses Stop there: is that meant?", c.serving && p && p->text->text() == "End the access?" && p->no->isVisible() && p->halt->isVisible() && !p->fold->isVisible() && !p->keys->isVisible());
+    shot(p, "sure"), p->no->click(), QTest::qWait(50);
+    OK("no: it goes on", c.serving && p && p->text->text() == "Bob is using this PC" && !p->no->isVisible() && p->fold->isVisible());
+    theirs(), p->halt->click(), p->sure.start(30), QTest::qWait(120);
+    OK("no answer: it goes on too", c.serving && p && p->text->text() == "Bob is using this PC" && !p->no->isVisible());
+    p->admin(true);
+    OK("it says when the friend is administrator", p->text->text() == "Bob is using this PC as administrator" && p->width() > open.width());
+    shot(p, "sign-admin"), p->admin(false);
+
+    // changed while it goes on
+    auto change = [&]() -> ControlDialog * { auto *b = k->used->findChild<QPushButton *>("tune"); return b ? b->click(), dialog() : nullptr; };
+    OK("Change has it", (d = change()) && d->admin->isVisible() && !d->admin->isChecked());
+    if (!d) return 1;
+    asked.clear(), d->admin->click();
+    OK("turned on: Windows asks", asked == id + " " + key(100) && !d->yes->isEnabled());
+    windows(false);
+    OK("no: it stays off", !d->admin->isChecked() && d->refused->isVisible() && d->yes->isEnabled() && d->yes->text() == "Done");
+    d->admin->click(), windows(true), tell(100, "going", {{"admin", true}});
+    OK("yes: on, with nothing else to press", d && d->isVisible() && d->admin->isChecked() && !d->refused->isVisible() && c.serving);
+    shot(d, "change"), sent.clear(), d->yes->click(), until([&] { return !d; });
+    OK("and it is still marked the next time", (d = change()) && d->admin->isChecked());
+    asked.clear(), d ? d->admin->click() : void();
+    OK("turned off at once, with no question", asked.isEmpty() && went("admin off " + id + " " + key(100)) && d && !d->admin->isChecked());
+    d ? d->yes->click() : void(), tell(100, "going"), until([&] { return !d; });
+
+    // over
+    theirs(), p->halt->click(), QTest::qWait(20), theirs(), p->halt->click();
+    OK("the friend presses Stop twice: over", until([&] { return !c.serving && !p; }, 2000) && went("drop " + id + " " + key(100)));
+    tell(100, "cancelled"), QTest::qWait(1200);
+    tell(101, "wait", {{"wish", true}}), d = accept(101);
+    if (!d) return ok("the second question", false), 1;
+    asked.clear(), sent.clear(), d->yes->click(), windows(true);
+    OK("yes to Windows: in at once, as administrator", asked == id + " " + key(101) && until([&] { return c.serving && c.serving->sign && !d; }));
+    if (!c.serving || !(p = static_cast<Presence *>(c.serving->sign.get()))) return 1;
+    tell(101, "going", {{"admin", true}}), p->halt->click();
+    OK("whoever sits here presses Stop: over at once", until([&] { return !c.serving && !p; }, 2000));
+    tell(101, "cancelled"), QTest::qWait(1200);
+    tell(102, "wait", {{"wish", true}}), d = accept(102);
+    if (!d) return ok("the third question", false), 1;
+    d->yes->click(), tell(102, "wait", {{"wish", true}, {"admin", true}}), d->no->click(), until([&] { return !d; }), windows(true), d = accept(102);
+    sent.clear(), d ? d->admin->click(), d->yes->click() : void();
+    OK("another mind after that yes counts", went("admin off " + id + " " + key(102)) && until([&] { return c.serving && c.serving->sign; }));
+    c.unserve(), tell(102, "cancelled");
+    tell(103, "wait", {{"wish", true}}), d = accept(103), d ? d->yes->click() : void(), tell(103, "cancelled");
+    OK("the friend gives up while Windows asks: the question goes away", until([&] { return !d; }, 2000) && (windows(true), QTest::qWait(100), !c.serving));
+    tell(104, "wait"), d = accept(104);
+    OK("a request without it: off, and whoever wants marks it", d && d->admin->isVisible() && !d->admin->isChecked() && !shown(d, "asks for it"));
+    d ? d->no->click() : void(), remote::has_admin = false, until([&] { return !d; }), d = accept(104);
+    OK("where there is no Windows it is not there", d && !d->admin->isVisible() && !d->admin->isChecked());
+    d ? d->no->click() : void(), remote::has_admin = true, tell(104, "cancelled");
+
+    // for good, in the properties of the friend
+    know(id, {{"trust", 3}});
+    QPointer<FriendDialog> f;
+    auto *page = new TrustPage(&c, id);
+    f = new FriendDialog(w.s, &w, id, page), f->setAttribute(Qt::WA_DeleteOnClose), f->show(), f->tabs->setCurrentWidget(page), QTest::qWait(50);
+    OK("the friend who needs no question: also as administrator", page->admin->isVisible() && !page->admin->isChecked() && f->height() < 620, QString("%1 tall").arg(f->height()));
+    shot(f, "trust"), page->admin->click();
+    OK("Windows asks, about this friend at any time", asked == id && !page->admin->isEnabled() && page->said->text() == "Answer Windows…", asked);
+    windows(false);
+    OK("no", page->admin->isEnabled() && !page->admin->isChecked() && page->said->text().startsWith("Windows did not get your yes"));
+    page->admin->click(), windows(true), know(id, {{"trust_admin", true}});
+    OK("yes", page->admin->isChecked() && !page->said->isVisible());
+    sent.clear(), page->admin->click();
+    OK("off again, with no question", went("admin off " + id));
+    know(id, {{"trust", 0}, {"trust_admin", false}});
+    OK("and none of it for a friend who has to ask", !page->admin->isVisible() && !page->may->isVisible());
+    sent.clear(), page->go->click(), m = menu();
+    OK("the button there has both ways too", names(m) == "Ask for remote access, Ask for access as administrator" && f && f->isVisible());
+    pick(m, 1);
+    OK("and then shows the chat", went(one + " 1") && until([&] { return !f; }, 2000));
+
+    // the PC of the friend, seen from here
+    auto here = std::make_shared<ScreenJob>();
+    here->wire = std::make_unique<Wire>();
+    QPointer<RemoteView> v = new RemoteView(w.s, key(200), id, here);
+    k->seat(v);
+    auto learns = [&](const QJsonObject &more) {
+        QJsonObject o{{"can", 3}, {"screens", QJsonArray{QJsonArray{1280, 800}}}, {"screen", 0}, {"pads", true}};
+        for (auto i = more.begin(); i != more.end(); ++i) o[i.key()] = i.value();
+        { std::lock_guard<std::mutex> g(here->lock); here->facts = QJsonDocument(o).toJson(QJsonDocument::Compact); }
+        v->learn();
+        return v->tip->isVisible() ? v->tip->text() : QString();
+    };
+    const QString back = "Ctrl+Alt+Shift+Z gives your mouse and keyboard back", above = "That window belongs to the administrator: only somebody at that PC can use it", asks = "Windows is asking something on that PC. Only somebody there can answer", with = ", or you with administrator access";
+    QString t = learns({{"bars", 0}, {"admin", true}});
+    OK("in as administrator: it says so", t == "You are administrator on that PC. " + back, t);
+    t = learns({{"bars", 0}, {"admin", false}});
+    OK("not any more", t == "You are not administrator on that PC any more", t);
+    t = learns({{"bars", 0}, {"admin", true}});
+    OK("and again", t == "You are administrator on that PC now", t);
+    t = learns({{"bars", 2}, {"admin", true}});
+    OK("a question that even that does not reach", t == asks + ".", t);
+    t = learns({{"bars", 0}, {"admin", true}});
+    OK("over", t.isEmpty(), t);
+    learns({{"bars", 0}, {"admin", false}}), t = learns({{"bars", 1}, {"admin", false}});
+    OK("a window of the administrator, and what helps", t == above + with, t);
+    t = learns({{"bars", 2}, {"admin", false}});
+    OK("the question of Windows, and what helps", t == asks + with + ".", t);
+    t = learns({{"bars", 2}, {"admin", false}, {"wait", true}}), t = learns({{"bars", 2}, {"admin", false}, {"wait", false}});
+    OK("that stays there for as long as it takes", t == asks + with + ".", t);
+    shot(k, "asks"), t = learns({{"bars", 3}, {"admin", true}});
+    OK("a PC that is locked", t == "That PC is locked. Only somebody there can unlock it.", t);
+    t = learns({{"bars", 0}, {"admin", true}});
+    OK("and open again", t.isEmpty(), t);
+    learns({{"barred", false}}), t = learns({{"barred", true}});
+    OK("a version before this one says less", t == above, t);
+    if (v) v->close();
+
+    // all of it fits in the other language too
+    pt = true;
+    ControlDialog in(&w, "Um amigo com um nome bem comprido", 3, true, true, false, true);
+    Presence sign("Um amigo com um nome bem comprido", [] {}, true);
+    in.show(), QTest::qWait(50), shot(&in, "accept-pt"), shot(&sign, "sign-pt");
+    OK("in Portuguese as well", in.width() < 460 && in.height() < 760 && sign.width() < 760 && all.contains(sign.geometry()), QString("%1 x %2, sign %3 x %4").arg(in.width()).arg(in.height()).arg(sign.width()).arg(sign.height()));
+    service.kill(), service.waitForFinished(1000);
+    return bad;
+}
 #else
 // t_view T_HANDS FOLDER: on a real desktop, that holds the mouse and the keyboard
 // as it does for anybody. The other PC is made up, and in this same process.
@@ -293,6 +502,7 @@ int main(int argc, char **argv)
     }
     if (argc > 2) return real_view(app, argv[1], argv[2]);
 #else
+    if (argc == 2 && !strcmp(argv[1], "rights")) return rights(app);
     const bool ana = !strcmp(argv[2], "ana");
     QStandardPaths::setTestModeEnabled(true), qputenv("ELO_SOCK", argv[1]);
     diary = QDir(argv[3]).absoluteFilePath("../diary");
@@ -451,6 +661,40 @@ int main(int argc, char **argv)
         say("fim"), QTest::qWait(300);
         return bad;
     }
+    if (qEnvironmentVariable("DRIVES") == "5") { // a real Windows, where a person answers. I have to ask, and see their screen
+        auto view = [&]() -> RemoteView * { return k ? k->stage->first<RemoteView>() : nullptr; };
+        auto as = [&](bool admin) { return view() && view()->j->h > 0 && !view()->facts.isEmpty() && view()->facts["admin"].toBool() == admin; };
+        auto ask = [](const char *what) { printf("INFO %s\n", what), fflush(stdout); };
+        auto press = [&](const char *what, const char *picture) { // winlab.py says where that is
+            const QString at = QString(argv[3]) + "/press";
+            ask(what);
+            if (!until([&] { return QFile::exists(at); }, 40000) || !view()) return ok(what, false);
+            QFile f(at);
+            const QList<QByteArray> l = f.open(QIODevice::ReadOnly) ? f.readAll().simplified().split(' ') : QList<QByteArray>();
+            f.remove();
+            Wire &w = *view()->j->wire;
+            w.say16('m', int(l.value(0).toDouble() * 65535), int(l.value(1).toDouble() * 65535)), QTest::qWait(250), w.say('b', 0, 1), QTest::qWait(60), w.say('b', 0, 0), QTest::qWait(1200), shot(k, picture);
+        };
+        OK("that Windows can let me in as administrator", until([&] { return peer()["admin"].toBool(); }, 20000) && !peer()["lets"].toBool());
+        c.ask_control(id, true), ask("asked as administrator");
+        OK("in, and administrator from the start", until([&] { return as(true); }, 120000), item() ? item()->state : QString());
+        if (!view()) return 1;
+        QTest::qWait(1200), shot(k, "windows-admin"), press("I press Stop there without meaning it", "windows-sure");
+        OK("I am still in", view() && item()->open());
+        press("then No", "windows-no"), press("I hide the sign", "windows-hidden"), press("and bring it back", "windows-back");
+        OK("and none of that threw me out", view() && item()->open() && as(true));
+        ask("they take it away");
+        OK("not administrator any more", until([&] { return as(false); }, 60000) && view()->tip->text() == "You are not administrator on that PC any more", view() ? view()->tip->text() : QString());
+        ask("they give it back, and say no to Windows at first");
+        OK("administrator again", until([&] { return as(true); }, 90000) && view()->tip->text() == "You are administrator on that PC now", view() ? view()->tip->text() : QString());
+        ask("they press Stop");
+        OK("over at once", until([&] { return !view() && !item()->open(); }, 40000), item()->state);
+        c.ask_control(id, false), ask("asked without it");
+        OK("in, and not administrator", until([&] { return as(false); }, 60000));
+        if (view()) view()->command('Q');
+        OK("out", until([&] { return !view() && !item()->open(); }, 5000));
+        return bad;
+    }
     if (!strcmp(argv[2], "guest")) { // may come in at any time
         OK("I may use the PC of the friend", until([&] { return peer()["lets"].toBool(); }, 20000));
         if (!qEnvironmentVariableIsSet("DRIVES")) until([&] { QFile f(diary); return f.open(QIODevice::ReadOnly) && f.readAll().contains("ready"); }, 20000); // that PC has just been turned on
@@ -461,7 +705,68 @@ int main(int argc, char **argv)
         if (view() && qEnvironmentVariableIsSet("DRIVES")) { // a real PC, where something writes down what comes
             Wire &w = *view()->j->wire;
             auto at = [&](double x, double y) { w.say16('m', int(x * 65535), int(y * 65535)), QTest::qWait(150); };
-            if (qEnvironmentVariable("DRIVES") == "2") { // and where somebody sits, who comes first
+            const QString drives = qEnvironmentVariable("DRIVES");
+            if (drives == "3" || drives == "4") { // and where Windows asks for the permission of the administrator; 4: I am one there
+                const bool admin = drives == "4";
+                auto look = [&] { std::lock_guard<std::mutex> g(view()->j->lock); return view()->j->image.convertToFormat(QImage::Format_RGB32); };
+                auto alike = [](const QImage &a, const QImage &b) { // how much of the middle, where Windows asks, in percent. Around it there is only the desktop, darker
+                    int same = 0, all = 0;
+                    if (a.size() != b.size()) return 0;
+                    for (int y = a.height() * 3 / 10; y < a.height() * 7 / 10; y += 5) for (int x = a.width() * 36 / 100; x < a.width() * 64 / 100; x += 5, all++) { const QRgb p = a.pixel(x, y), q = b.pixel(x, y); same += std::abs(qGray(p) - qGray(q)) < 10; }
+                    return all ? same * 100 / all : 0;
+                };
+                auto stops = [&] { return view() ? view()->facts["bars"].toInt(-1) : -1; };
+                auto may = [&] { return !stops() && (!view()->tip->isVisible() || view()->tip->text().startsWith("You are administrator")); }; // nothing says that I cannot
+                auto waits = [&] { return view() && view()->facts["wait"].toBool(); };
+                auto tap = [&](std::initializer_list<int> l) { for (int c : l) w.key(c, 1), QTest::qWait(40); for (auto c = l.end(); c != l.begin();) w.key(*--c, 0), QTest::qWait(40); };
+                auto ask = [](const char *what) { printf("INFO %s\n", what), fflush(stdout); };
+                OK("that PC says how I am there", until([&] { return view() && view()->facts["admin"].toBool() == admin; }, 15000) && !stops(), QString::fromUtf8(QJsonDocument(view()->facts).toJson(QJsonDocument::Compact)));
+                QTest::qWait(1000);
+                const QImage before = look();
+                ask("Windows asks now");
+                if (!admin) {
+                    OK("I am told that Windows asks, and that I cannot answer", until([&] { return stops() == Capture::Asks; }, 25000) && view()->tip->isVisible() && view()->tip->text().startsWith("Windows is asking"), view() ? view()->tip->text() : QString());
+                    shot(k, "windows-asks"), tap({56, 21}), ask("and somebody there says yes");
+                    OK("and when it is over", until([&] { return !stops() && !view()->tip->isVisible(); }, 25000));
+                    view()->command('Q');
+                    OK("out", until([&] { return !view() && !item()->open(); }, 5000));
+                    return bad;
+                }
+                QElapsedTimer t;
+                int same = 100;
+                OK("I see the question", until([&] { return view() && (same = alike(before, look())) < 40; }, 25000), QString("%1 % as before").arg(same));
+                QTest::qWait(1200), shot(k, "windows-asks-me");
+                OK("and nothing stops me", may(), view()->tip->text());
+                at(.3, .3), at(.4, .45), QTest::qWait(300);
+                OK("with the pointer", std::abs(view()->there().x - .4) < .01 && std::abs(view()->there().y - .45) < .01 && view()->there().seen, QString("%1 %2 seen %3").arg(view()->there().x).arg(view()->there().y).arg(view()->there().seen));
+                tap({56, 21}), t.start(); // Alt and Y
+                OK("after my yes the desktop is back", until([&] { return (same = alike(before, look())) > 85; }, 15000), QString("%1 % as before, after %2 ms").arg(same).arg(t.elapsed()));
+                QTest::qWait(500), shot(k, "windows-after"), ask("Windows asks once more");
+                OK("a second question", until([&] { return alike(before, look()) < 40; }, 25000));
+                QTest::qWait(1200), ask("somebody there moves the mouse");
+                OK("whoever sits there comes first there too", until(waits, 20000));
+                t.start(), tap({56, 21}), QTest::qWait(600);
+                OK("my yes does not count", alike(before, look()) < 40 && waits());
+                OK("for three seconds", until([&] { return !waits(); }, 8000) && t.elapsed() > 2000 && t.elapsed() < 4500, QString("%1 ms").arg(t.elapsed()));
+                tap({1}); // Escape: no
+                OK("then I say no", until([&] { return alike(before, look()) > 85; }, 15000));
+                ask("a window of the administrator comes up");
+                OK("I see it", until([&] { return alike(before, look()) < 40; }, 25000));
+                QTest::qWait(800), at(.5, .5), w.say('b', 0, 1), QTest::qWait(60), w.say('b', 0, 0), QTest::qWait(100), tap({30}), tap({46});
+                OK("and nothing stops me there", may(), view()->tip->text());
+                ask("somebody there moves the mouse over it");
+                OK("who sits there comes first over it too", until(waits, 20000) && until([&] { return !waits(); }, 8000));
+                ask("somebody there locks it");
+                OK("a lock keeps me out", until([&] { return stops() == Capture::Locked; }, 25000) && view()->tip->isVisible() && view()->tip->text().startsWith("That PC is locked"), QString("%1 %2").arg(stops()).arg(view()->tip->text()));
+                QTest::qWait(4000), at(.5, .5), w.say('b', 0, 1), QTest::qWait(60), w.say('b', 0, 0), tap({28}), tap({23}), tap({30}), tap({28}), QTest::qWait(1500), ask("I pressed keys at the lock");
+                OK("until somebody there opens it", until([&] { return !stops() && !view()->tip->isVisible(); }, 60000), QString::number(stops()));
+                QTest::qWait(1500), ask("Windows asks for the last time");
+                OK("a question again", until([&] { return alike(before, look()) < 40; }, 25000));
+                QTest::qWait(1500), ask("somebody there presses Ctrl and F3 at the question");
+                OK("thrown out from there", until([&] { return !view() && !item()->open(); }, 20000) && until([&] { return !peer()["lets"].toBool(); }), item()->state);
+                return bad;
+            }
+            if (drives == "2") { // and where somebody sits, who comes first
                 auto waits = [&] { return view() && view()->facts["wait"].toBool(); };
                 at(.5, .5), w.key(17, 1), QTest::qWait(300), printf("INFO holds a key, until somebody there moves the mouse\n"), fflush(stdout);
                 OK("somebody uses that PC, and I wait", until(waits, 20000));

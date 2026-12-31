@@ -9,11 +9,15 @@
  *   sink PORT | pour IP PORT S   speed: prints megabits per second
  *   window FILE                  over the whole screen: writes down what the mouse and the keyboard do
  *   held FILE                    which keys and buttons are down now
+ *   click X Y                    the mouse of the person, there, as parts of the screen
+ *   scale N                      everything on the screen larger, N steps of Windows more than it recommends
+ *   ask FILE                     starts itself as administrator, so that Windows asks; with a yes that is written there
  *   tray N | tray menu           what a click on line N of the menu of the icon does, or shows that menu
  *   unplug DEVICE MS             waits for that device to come, MS more, and takes it away */
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +26,11 @@ static struct sockaddr_in at(const char *ip, int port)
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((u_short)port)};
     a.sin_addr.s_addr = *ip ? inet_addr(ip) : 0;
     return a;
+}
+static void real_points(void) /* and not those of a screen that is not scaled, also when that changed after the person came in */
+{
+    BOOL (WINAPI *f)(HANDLE) = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext");
+    if (!f || !f((HANDLE)-4 /* each screen, version 2 */)) SetProcessDPIAware();
 }
 static FILE *diary;
 static LRESULT CALLBACK seen(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -41,7 +50,7 @@ static int window(const char *file)
     MSG m;
     if (!CreateMutexA(0, 0, "wintool window") || GetLastError() == ERROR_ALREADY_EXISTS) return 0; /* a second one would begin the diary again */
     if (!(diary = fopen(file, "w")) || !RegisterClassA(&c)) return 1;
-    SetProcessDPIAware();
+    real_points();
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
     HWND me = CreateWindowExA(WS_EX_TOPMOST, "wintool", "wintool", WS_POPUP | WS_VISIBLE, 0, 0, w, h, 0, 0, c.hInstance, 0);
     fprintf(diary, "size %d %d\n", w, h), fflush(diary), SetForegroundWindow(me);
@@ -82,6 +91,25 @@ int main(int n, char **v)
         FILE *o = fopen(v[2], "w");
         for (int k = 1; o && k < 255; k++) if (GetAsyncKeyState(k) & 0x8000) fprintf(o, "%x ", k);
         return !o || fputs("end", o) < 0 || fclose(o);
+    }
+    if (!strcmp(v[1], "click") && n > 3) {
+        real_points(), SetCursorPos((int)(atof(v[2]) * (GetSystemMetrics(SM_CXSCREEN) - 1) + .5), (int)(atof(v[3]) * (GetSystemMetrics(SM_CYSCREEN) - 1) + .5)), Sleep(150);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0), Sleep(60), mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+        return 0;
+    }
+    if (!strcmp(v[1], "scale")) return !SystemParametersInfoA(0x9f /* SPI_SETLOGICALDPIOVERRIDE, in no header */, (UINT)atoi(v[2]), 0, SPIF_UPDATEINIFILE);
+    if (!strcmp(v[1], "ask")) {
+        char me[MAX_PATH], file[MAX_PATH + 10];
+        GetModuleFileNameA(0, me, sizeof me), snprintf(file, sizeof file, "yes %s", v[2]);
+        return !ShellExecuteA(0, "runas", me, file, 0, SW_HIDE);
+    }
+    if (!strcmp(v[1], "yes")) {
+        FILE *o = fopen(v[2], "w");
+        TOKEN_ELEVATION e = {0};
+        HANDLE k;
+        DWORD z;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &k)) GetTokenInformation(k, TokenElevation, &e, sizeof e, &z);
+        return !o || fprintf(o, "administrator %d", !!e.TokenIsElevated) < 0 || fclose(o);
     }
     if (!strcmp(v[1], "tray")) {
         HWND t = FindWindowA("EloTray", 0);

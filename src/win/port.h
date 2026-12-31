@@ -98,6 +98,7 @@ const char *sys_error(int r);
 int port_start(void);                           /* 0 = ready */
 int elo_main(int argc, char **argv);            /* main() of elod.c */
 void win_log(const char *b, int n);
+void win_note(const char *what, DWORD e);       /* what did not work, and the error of Windows */
 const char *win_dir(void);                      /* where the program is, UTF-8, with the last bar */
 /* the programs of the person: at most 8, numbered from 0 */
 int pipe_open(const char *name);
@@ -105,6 +106,8 @@ int pipe_accept(void);                          /* the number of the next one, o
 int pipe_read(int c, void *b, size_t n);        /* like recv() */
 int pipe_send(int c, const void *b, size_t n);
 void pipe_close(int c);
+unsigned long pipe_program(int c);              /* the process at the other end, 0 when it is gone */
+int pipe_admin(int c);                          /* whether that one runs as administrator */
 /* the other end, for the command line */
 int srv_open(const char *name);
 int srv_send(const char *b);

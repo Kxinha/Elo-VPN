@@ -18,6 +18,7 @@ static const char *const state_name[] = {"sending", "sent", "lost", "wait", "goi
 struct item {
     struct item *next;
     uint8_t key[8], token[16], mine, file, state; /* file: 1 a file, 2 the screen, 3 the use of the PC */
+    uint8_t wish, admin;     /* of that use: asked for also as administrator; and it is allowed */
     int client;              /* the window that has the file */
     int64_t asked;           /* when it was asked, for what does not wait for ever */
     uint16_t port;
@@ -92,6 +93,8 @@ static void show(int client, const struct talk *t, const struct item *i)
     hex_of(id, t->id, 4), hex_of(key, i->key, 8);
     int n = snprintf(l, sizeof l, "chat {\"peer\":\"%s\",\"key\":\"%s\",\"mine\":%s,\"at\":%lld,\"state\":\"%s\",", id, key, i->mine ? "true" : "false", (long long)i->at, state_name[i->state]);
     if (i->file == 1) n += snprintf(l + n, sizeof l - (size_t)n, "\"size\":%llu,", (unsigned long long)i->size);
+    if (i->wish) n += snprintf(l + n, sizeof l - (size_t)n, "\"wish\":true,");
+    if (i->admin) n += snprintf(l + n, sizeof l - (size_t)n, "\"admin\":true,");
     if (i->port) {
         char tk[33];
         hex_of(tk, i->token, 16), n += snprintf(l + n, sizeof l - (size_t)n, "\"port\":%d,\"token\":\"%s\",", i->port, tk);
@@ -106,6 +109,7 @@ static void set(struct talk *t, struct item *i, int state)
 {
     if (i->state == state) return;
     i->state = (uint8_t)state;
+    if (i->admin && !OPEN_FILE(i)) i->admin = 0, chat_admin_over(i->key);
     show(-1, t, i);
     if (i->file > 1) chat_changed(); /* the tray icon shows it */
     i->port = 0; /* said once */
@@ -227,11 +231,12 @@ const char *chat_command(int client, const char *what, const uint8_t id[4], cons
         return 0;
     }
     if (!strcmp(what, "control")) { /* the friend answers with a port, as for a file */
-        if (i || *s) return "command";
+        uint8_t wish = *s == '1';
+        if (i || s[wish]) return "command";
         for (struct item *k = t->first; k; k = k->next) if (k->file == 3 && k->mine && OPEN_FILE(k)) return "busy";
         if (!(i = add(t, key, 1, WAIT, "0"))) return "memory";
-        i->file = 3, i->client = client, i->asked = now;
-        if (post(t, key, 'R', "", 1, 0, 0)) return "memory";
+        i->file = 3, i->client = client, i->asked = now, i->wish = wish;
+        if (post(t, key, 'R', &wish, 1, 0, 0)) return "memory";
         show(-1, t, i);
         return 0;
     }
@@ -342,10 +347,12 @@ void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n)
     } else if (b[9] == 'R') {
         if (item_of(t, b + 1)) return;
         for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && !i->mine && i->state == WAIT) set(t, i, CANCELLED);
-        char may[2] = {(char)('0' + (chat_trust(id) & CAN_ALL)), 0};
+        /* whoever comes in without a question only gets what was allowed for good: for more the person is asked */
+        int keeps = chat_keeps(id), wish = d[0] & 1 && keeps >= 0;
+        char may[2] = {(char)('0' + (wish && !keeps ? 0 : chat_trust(id) & CAN_ALL)), 0};
         struct item *i = add(t, b + 1, 0, WAIT, may);
         if (!i) return;
-        i->file = 3, i->asked = now;
+        i->file = 3, i->asked = now, i->wish = (uint8_t)wish, i->admin = *may != '0' && keeps > 0;
         if (*may != '0' && !chat_people()) close_file(t, i, LOST);
         else arrived(t, i);
     } else if (b[9] == 'A' && dn == 26) {
@@ -414,6 +421,29 @@ int chat_controlled(void)
     for (struct talk *t = talks; t; t = t->next)
         for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && !i->mine && i->state == GOING) return 1;
     return 0;
+}
+static struct item *used(const uint8_t id[4], const uint8_t key[8], struct talk **t) /* this PC, by that friend, or asked for */
+{
+    *t = talk_of(id, 0);
+    struct item *i = *t ? item_of(*t, key) : 0;
+    return i && i->file == 3 && !i->mine && OPEN_FILE(i) ? i : 0;
+}
+const char *chat_admin(const uint8_t id[4], const uint8_t key[8], int on)
+{
+    struct talk *t;
+    struct item *i = used(id, key, &t);
+    if (!i) return "gone";
+    if (i->admin == on) return 0;
+    i->admin = (uint8_t)on;
+    if (!on) chat_admin_over(key);
+    show(-1, t, i);
+    return 0;
+}
+int chat_admin_now(int client, const uint8_t id[4], const uint8_t key[8])
+{
+    struct talk *t;
+    struct item *i = used(id, key, &t);
+    return i && i->admin && i->state == GOING && i->client == client;
 }
 void chat_let_go(void)
 {

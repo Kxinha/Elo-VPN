@@ -55,7 +55,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/elo-vpn-0.26.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/elo-vpn-0.26.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.26.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/elo-vpn-0.27.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/elo-vpn-0.27.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.27.0).
 
 | System | Version installed |
 |---|---|
@@ -63,13 +63,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.26.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.27.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.26.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.27.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -81,11 +81,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.26.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.27.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.26.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.26.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.27.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.27.0).
 
 | Package | Tested on |
 |---|---|
@@ -248,14 +248,16 @@ Use the PC of a friend as if you were sitting at it, to fix something or to play
 3. That PC opens in the window of the chat, with its sound.
 
 <p align="center">
-  <img src="docs/images/remote-accept.png" width="330" alt="What may Bob use? Mouse, keyboard and controller, all three marked, and two switches: You come first, and Sound of this PC">
+  <img src="docs/images/remote-accept.png" width="330" alt="What may Bob use? The mouse and the keyboard are marked. Below there are three switches: You come first, Also as administrator, which Bob asked for, and Sound of this PC">
   &nbsp;&nbsp;
   <img src="docs/images/remote-trust.png" width="355" alt="Tab Remote access in the properties of a friend, with the switch Let Bob in without asking and the mouse and the keyboard marked">
 </p>
 
 **Without asking.** To let a friend in at any time, open **Properties → Remote access** and turn on **Let Bob in without asking**. You mark there what that person may use. It works while your PC is on, with you signed in and the screen unlocked. It is off from the start, and only for somebody you would leave alone at your PC.
 
-**While a friend uses your PC**, the icon near the clock and the chat say so. On Windows and X11 a sign stays over everything. **Change** gives or takes the mouse, the keyboard and the controller without stopping, **Stop** ends it, and so does **End the remote access** in the menu of the icon.
+**As administrator, on Windows.** Windows keeps its questions for a permission, and the programs that run as administrator, away from a friend who uses the PC. To get to them too, choose **Ask for access as administrator**. In the dialog of your friend **Also as administrator** is marked then. After **Let in** Windows asks your friend once, about `elod.exe`, and from the start you can click **Yes** when Windows asks something, and use those programs. Your friend can also give it or take it back with **Change**, or allow it at any time in **Properties → Remote access**. An administrator can do everything on that PC, so this is only for somebody you trust with all of it. The lock screen, its password and `Ctrl+Alt+Del` stay with whoever sits there. It needs Elo 0.27.0 on both PCs.
+
+**While a friend uses your PC**, the icon near the clock and the chat say so. **Change** gives or takes the mouse, the keyboard and the controller without stopping, **Stop** ends it, and so does **End the remote access** in the menu of the icon. On Windows and X11 a sign stays over everything too, and your friend sees it in the picture. The arrow in it hides it for both, and the red dot at the edge brings it back. When your friend clicks **Stop** there, Elo asks first. When you do, it ends at once.
 
 **You come first.** When you touch your mouse, your keyboard or a controller, your friend lets go of everything and waits. Their mouse and keyboard work again after you were still for 3 seconds. A controller of your friend does not wait, so that two people can play together. To use the mouse and the keyboard both at once, turn off **You come first** in **Change**.
 
@@ -276,7 +278,7 @@ These two need Elo 0.26.0, and only on the PC that is used.
 - **Fast**: the pointer moves at once, because your own PC draws it. On a screen of 60 Hz, what a movement or a click changes was back in the picture after about 20 ms, plus the ping between you. The bar at the top has 720p, 1080p or native, and up to 120 frames per second.
 - **Several screens**: when that PC has more than one, each one is a number at the top of the picture, also in full screen. One click changes to it. If a screen is turned off meanwhile, the numbers follow and you stay on the one you chose. Only GNOME asks your friend again when that happens.
 - **Linux**: tested on KDE Plasma, GNOME, Hyprland, Sway and labwc. KDE and GNOME ask your friend once, in a window of their own, and then remember it. In that of GNOME, **Allow Remote Interaction** has to be on, and each screen that you may see has to be marked. To mark others later, your friend clicks **Choose again** after **Accept**. To use the PC of a friend any desktop works, also X11.
-- **Windows**: Windows keeps the permission screen, the lock screen and the programs that run as administrator out of reach.
+- **Windows**: without the administrator access, Windows keeps its questions for a permission and the programs that run as administrator out of reach. The picture stands still while it asks, and Elo tells you why. The lock screen is always out of reach.
 
 ## Groups
 
@@ -523,6 +525,8 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 [Remote access](#remote-access) starts only with your **Accept**, or for a friend that you let in without asking. Your PC decides what counts: a key from somebody who may only use the mouse is thrown away there, whatever the other side says. The power and sleep keys never pass. Whoever sits at your PC [comes first](#remote-access), and `Ctrl+F3` throws the friend out. The permission is tied to the key of that friend, not to the name, and goes away when you leave the last network you have together. One friend at a time can use your PC.
 
+A friend gets to what belongs to the administrator of your Windows only after Windows asked you. The service of Elo takes that yes only from a program that runs as administrator itself, so no ordinary program can say it for you. Meanwhile a small helper, `elod hands`, shows the question of Windows to your friend and presses the keys there. It speaks only with the window of Elo, cannot start another program, and ends with the access. It leaves the lock screen and its password alone.
+
 On Linux, Wayland does not tell Elo that you touched your mouse or your keyboard. So a small service does, `elo-owner`, and only while a friend uses your PC. It runs as a user of its own, reads only the mouse and the keyboard, and has no network and no files. All that it tells the window is that something was touched, never which key.
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
@@ -547,7 +551,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.27.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -597,6 +601,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod relay 1`, `elod relay 0` | [Lend your Internet](#help-from-a-friend) to friends who cannot connect directly, or stop |
 | `elod relay_max 10` | Lend at most 10 Mbit/s, or `0` for no limit |
 | `elod trust ID 3` | Let a friend [use this PC](#remote-access) without asking. Add 1 for the mouse, 2 for the keyboard and 4 for the controller. `0` turns it off |
+| `elod admin on ID`, `elod admin off ID` | On Windows, a friend who comes in without asking is also administrator, or not any more. The first one works only in a terminal that runs as administrator |
 | `elod let_go` | End the remote access now |
 | `elod out ID` | The same as `Ctrl+F3`: end it, and that friend has to ask the next time |
 | `elod --help` | All the others |
@@ -672,7 +677,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.26.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.27.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

@@ -6,9 +6,11 @@
 // newer. The sound comes from WASAPI (sound_win.h): all that the PC plays
 // without Elo, so that nobody hears their own voice back, or only one program.
 // For a friend who uses this PC from far away, SendInput moves the mouse and
-// the keyboard, and the pointer goes apart from the picture.
+// the keyboard, and the pointer goes apart from the picture. What belongs to the
+// administrator is done by a helper, while the person allows it: win/admin.c.
 #include "capture.h"
 #include "audio.h"
+#include "win/admin.h"
 #include <QtWidgets>
 #include <atomic>
 #include <thread>
@@ -23,6 +25,7 @@
 #include <windows.graphics.directx.direct3d11.h>
 #include <winstring.h>
 #include <wrl/client.h>
+#include <wtsapi32.h>
 using Microsoft::WRL::ComPtr;
 namespace cap = ABI::Windows::Graphics::Capture;
 namespace dx = ABI::Windows::Graphics::DirectX;
@@ -152,17 +155,116 @@ std::vector<Capture::Target> Capture::targets()
 }
 
 // ---------------------------------------------------- used from far away
+// This end of the helper for what belongs to the administrator.
+class WinAdmin : public control::Admin {
+public:
+    // What it sees there. picture: the whole screen with the question of Windows,
+    // only while desk is DESK_ASKS, and always then
+    struct Sees { int desk = DESK_OPEN; RECT r{}; CURSORINFO pointer{}; const uint8_t *picture = nullptr; };
+    using Show = std::function<void(const Sees &)>;
+private:
+    const control::Owner::Did did;
+    const std::function<void()> over;
+    std::mutex pressing, seeing;    // of orders; of the four below
+    HANDLE orders, news;
+    Show show;
+    Sees now;
+    int desk = DESK_OPEN;
+    std::vector<uint8_t> rows;
+    std::atomic<bool> ended{false};
+    std::atomic<HANDLE> me{nullptr};
+    std::thread ear;
+    bool get(void *to, size_t n)
+    {
+        for (DWORD k = 0; n; to = static_cast<uint8_t *>(to) + k, n -= k) if (!ReadFile(news, to, DWORD(n), &k, nullptr) || !k) return false;
+        return true;
+    }
+    void tell() // what came just now; seeing is locked
+    {
+        now.desk = desk == DESK_ASKS && rows.empty() ? int(DESK_OPEN) : desk; // it asks, but there is nothing to see yet
+        now.picture = now.desk == DESK_ASKS ? rows.data() : nullptr;
+        if (show) show(now);
+    }
+    void run()
+    {
+        const HANDLE h = OpenThread(SYNCHRONIZE | THREAD_TERMINATE, FALSE, GetCurrentThreadId());
+        me = h ? h : INVALID_HANDLE_VALUE;
+        for (admin_news n; get(&n, sizeof n);) {
+            if (n.kind == ADMIN_TOUCHED) {
+                if (did && !(n.a[0] && control::Puppet::their_alarm())) did(n.a[0]);
+                continue;
+            }
+            std::lock_guard<std::mutex> g(seeing);
+            if (n.kind == ADMIN_DESK) {
+                if (n.a[0] != DESK_ASKS) rows = {};
+                desk = n.a[0];
+            } else if (n.kind == ADMIN_POINTER) {
+                now.pointer.cbSize = sizeof now.pointer, now.pointer.ptScreenPos = {n.a[0], n.a[1]}, now.pointer.flags = DWORD(n.a[2]);
+                now.pointer.hCursor = reinterpret_cast<HCURSOR>(intptr_t(n.a[3])); // the same number in every program of the session
+            } else if (n.kind == ADMIN_PICTURE) {
+                const RECT r{n.a[0], n.a[1], n.a[2], n.a[3]};
+                const LONGLONG w = LONGLONG(r.right) - r.left, h = LONGLONG(r.bottom) - r.top;
+                if (w < 16 || h < 16 || w > 16384 || h > 16384 || n.a[4] < 0 || n.a[5] < 1 || LONGLONG(n.a[4]) + n.a[5] > h) break;
+                if (!EqualRect(&r, &now.r)) rows = {};
+                now.r = r, rows.resize(size_t(w * h * 4));
+                if (!get(&rows[size_t(n.a[4] * w * 4)], size_t(n.a[5] * w * 4))) break;
+            } else break;
+            tell();
+        }
+        { std::lock_guard<std::mutex> g(seeing); desk = DESK_OPEN, tell(); }
+        if (!ended && over) over();
+    }
+public:
+    WinAdmin(HANDLE to, HANDLE from, control::Owner::Did d, std::function<void()> f) : did(std::move(d)), over(std::move(f)), orders(to), news(from) { ear = std::thread([this] { run(); }); }
+    ~WinAdmin() override { WinAdmin::end(); }
+    void end() override
+    {
+        if (ended.exchange(true)) return;
+        see({});
+        { std::lock_guard<std::mutex> g(pressing); CloseHandle(orders), orders = nullptr; } // with this it goes away
+        while (!me) Sleep(1);
+        while (WaitForSingleObject(me, 50) == WAIT_TIMEOUT) CancelSynchronousIo(me);
+        ear.join(), CloseHandle(me), CloseHandle(news);
+    }
+    void see(Show f) // from now on, and first what is there now; from its thread, or from this one
+    {
+        std::lock_guard<std::mutex> g(seeing);
+        show = std::move(f), tell();
+    }
+    bool press(const INPUT &i) // false: it is gone
+    {
+        admin_order o{i.mi.dwFlags, i.mi.dx, i.mi.dy, i.mi.mouseData};
+        if (i.type == INPUT_KEYBOARD) o = {i.ki.dwFlags | ADMIN_KEY, i.ki.wVk, i.ki.wScan, 0};
+        DWORD k = 0;
+        std::lock_guard<std::mutex> g(pressing);
+        return orders && WriteFile(orders, &o, sizeof o, &k, nullptr) && k == sizeof o;
+    }
+};
+std::shared_ptr<control::Admin> control::Admin::make(const std::string &two, Owner::Did did, std::function<void()> over)
+{
+    unsigned long long a = 0, b = 0;
+    if (sscanf(two.c_str(), "%llu %llu", &a, &b) != 2 || !a || !b) return {};
+    return std::make_shared<WinAdmin>(reinterpret_cast<HANDLE>(uintptr_t(a)), reinterpret_cast<HANDLE>(uintptr_t(b)), std::move(did), std::move(over));
+}
 // The mouse and the keyboard, as if they were plugged in here.
 class WinHands : public control::Hands {
     std::mutex lock;
     RECT shown{};
-    static void mouse(DWORD what, LONG x, LONG y, DWORD data)
+    std::shared_ptr<WinAdmin> admin;
+    void press(INPUT &i)
+    {
+        std::shared_ptr<WinAdmin> a;
+        { std::lock_guard<std::mutex> g(lock); a = admin; }
+        if (!a || !a->press(i)) SendInput(1, &i, sizeof i);
+    }
+    void mouse(DWORD what, LONG x, LONG y, DWORD data)
     {
         INPUT i{};
         i.type = INPUT_MOUSE, i.mi.dwFlags = what, i.mi.dx = x, i.mi.dy = y, i.mi.mouseData = data, i.mi.dwExtraInfo = control::Theirs;
-        SendInput(1, &i, sizeof i);
+        press(i);
     }
 public:
+    void with(std::shared_ptr<WinAdmin> a) { std::lock_guard<std::mutex> g(lock); admin.swap(a); }
     void over(const RECT &r) { std::lock_guard<std::mutex> g(lock); shown = r; }
     RECT over() { std::lock_guard<std::mutex> g(lock); return shown; }
     void at(double x, double y) override
@@ -193,7 +295,7 @@ public:
         if (code == control::PauseKey) i.ki.wVk = VK_PAUSE, i.ki.wScan = 0x45;
         else if (code == control::NumKey) i.ki.wVk = VK_NUMLOCK, i.ki.wScan = 0x45, i.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
         else i.ki.wScan = WORD(scan & 0xff), i.ki.dwFlags |= KEYEVENTF_SCANCODE | (scan & 0x100 ? KEYEVENTF_EXTENDEDKEY : 0);
-        SendInput(1, &i, sizeof i);
+        press(i);
     }
 };
 // How the pointer looks. Drawn over black and over white: what differs lets
@@ -293,21 +395,36 @@ static bool above_us(HWND w)
     const int other = rights(p);
     return CloseHandle(p), other < 0 || other > mine;
 }
+static bool locked() // this PC, by the person. The first thing that Windows shows then is still on the usual desktop
+{
+    static auto ask = look_up<decltype(&WTSQuerySessionInformationW)>(L"wtsapi32.dll", "WTSQuerySessionInformationW");
+    static auto done = look_up<decltype(&WTSFreeMemory)>(L"wtsapi32.dll", "WTSFreeMemory");
+    LPWSTR b = nullptr;
+    DWORD n = 0;
+    if (!ask || !done || !ask(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &b, &n)) return false;
+    const auto *x = reinterpret_cast<const WTSINFOEXW *>(b);
+    const bool r = n >= sizeof *x && x->Level == 1 && x->Data.WTSInfoExLevel1.SessionFlags == 0 /* WTS_SESSIONSTATE_LOCK */;
+    return done(b), r;
+}
 
 // ---------------------------------------------------------------- the picture
 class WinCapture : public QObject, public Capture {
     Want want;
     std::thread work, eye;
-    std::atomic<bool> stop{false}, apart{false}, above{false};
-    std::atomic<int> fps{30};
+    std::atomic<bool> stop{false}, apart{false};
+    std::atomic<int> fps{30}, bars{Open};
     std::vector<Monitor> all;       // of a PC that is used from far away
     int at = 0;
     bool told = false;
     std::shared_ptr<WinHands> mine;
+    std::shared_ptr<WinAdmin> helper;
+    std::mutex gate;                // of what it sees: while Windows asks, the picture and the pointer come from there
+    std::atomic<bool> helped{false};
+    WinAdmin::Sees there;
     static std::wstring &last() { static std::wstring n; return n; } // the one that was shown, when another capture takes over
 public:
     explicit WinCapture(bool away) { if (away) mine = std::make_shared<WinHands>(); }
-    ~WinCapture() override { end(); }
+    ~WinCapture() override { WinCapture::admin({}), end(); }
     void start(const Want &w) override
     {
         want = w, fps = w.fps;
@@ -326,14 +443,25 @@ public:
     void screen(int n) override
     {
         if (n < 0 || n >= int(all.size()) || n == at) return;
-        end(), at = n, none_yet(), begin();
+        end();
+        { std::lock_guard<std::mutex> g(gate); at = n; }
+        none_yet(), begin();
+        if (helper) look();
     }
-    bool barred() override { return above; }
+    int barred() override { return bars; }
+    void admin(const std::shared_ptr<control::Admin> &a) override
+    {
+        if (!mine) return;
+        if (helper) helper->see({});
+        helper = std::static_pointer_cast<WinAdmin>(a), helped = bool(helper), mine->with(helper);
+        if (helper) look();
+        else sees({});
+    }
 private:
     void begin()
     {
         stop = false;
-        if (mine) want.target = reinterpret_cast<quintptr>(all[size_t(at)].id), last() = all[size_t(at)].name, mine->over(all[size_t(at)].r);
+        if (mine) want.target = reinterpret_cast<quintptr>(all[size_t(at)].id), last() = all[size_t(at)].name, aim();
         work = std::thread([this] { run(); });
         if (mine) eye = std::thread([this] { watch(); });
     }
@@ -344,18 +472,38 @@ private:
         if (eye.joinable()) eye.join();
     }
     void tell(std::function<void()> f) { QMetaObject::invokeMethod(this, std::move(f), Qt::QueuedConnection); }
+    void look() { helper->see([this](const WinAdmin::Sees &s) { sees(s); }); }
+    void sees(const WinAdmin::Sees &s)
+    {
+        { std::lock_guard<std::mutex> g(gate); there = s, there.picture = nullptr; if (s.picture) put(s.picture, int(s.r.right - s.r.left), int(s.r.bottom - s.r.top), int(s.r.right - s.r.left) * 4, false); }
+        aim();
+    }
+    bool asks() const { return there.desk == DESK_ASKS; } // with that lock
+    void aim() // the mouse goes where the picture is
+    {
+        std::lock_guard<std::mutex> g(gate);
+        if (asks() || !all.empty()) mine->over(asks() ? there.r : all[size_t(at)].r);
+    }
     // where the pointer is, how it looks, and what else changes there
     void watch()
     {
         HCURSOR was = nullptr;
-        const RECT r = all[size_t(at)].r;
+        const RECT screen = all[size_t(at)].r;
+        bool asked = false;
+        int before = Open;
         UINT dpi = 96, same = 96;
         if (auto f = look_up<HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *)>(L"shcore.dll", "GetDpiForMonitor")) f(all[size_t(at)].id, 0, &dpi, &same);
         const int size = GetSystemMetricsForDpi(SM_CXCURSOR, dpi);
         for (int turn = 0; !stop; turn++) {
-            CURSORINFO c{};
+            WinAdmin::Sees s;
+            { std::lock_guard<std::mutex> g(gate); s = there; }
+            const bool ask = s.desk == DESK_ASKS;
+            const RECT r = ask ? s.r : screen;
+            CURSORINFO c = s.pointer;
             c.cbSize = sizeof c;
-            if (GetCursorInfo(&c)) { // not while the screen is locked
+            if (std::exchange(asked, ask) != ask) was = nullptr;
+            const bool ok = ask ? c.hCursor || c.flags : GetCursorInfo(&c); // not while another desktop is in front
+            if (ok) {
                 QImage i;
                 QPoint hot;
                 if (c.hCursor && c.hCursor != was) {
@@ -363,14 +511,16 @@ private:
                     if (i.width() == 32 && size > 32) hot = hot * size / 32, i = i.scaled(size, i.height() * size / 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation); // as Windows does on a screen with larger points
                 }
                 point([&](Pointer &p) {
-                    p.apart = apart, p.seen = c.flags & CURSOR_SHOWING && PtInRect(&r, c.ptScreenPos);
+                    p.apart = ask || apart, p.seen = c.flags & CURSOR_SHOWING && PtInRect(&r, c.ptScreenPos);
                     p.x = std::clamp(double(c.ptScreenPos.x - r.left) / qMax<LONG>(1, r.right - r.left - 1), 0., 1.), p.y = std::clamp(double(c.ptScreenPos.y - r.top) / qMax<LONG>(1, r.bottom - r.top - 1), 0., 1.);
                     if (!i.isNull()) p.image = i, p.hot = hot, p.shape++;
                 });
             }
             if (turn % 40 == 20) {
                 if (Monitor::row() != all) return tell([this] { if (stale) stale(); });
-                if (bool now = above_us(GetForegroundWindow()); above.exchange(now) != now) tell([this] { if (changed) changed(); });
+                const int now = locked() ? Locked : helped ? s.desk == DESK_SHUT ? Asks : Open : !ok ? Asks : above_us(GetForegroundWindow()) ? Above : Open;
+                if ((now <= Above || now == before) && bars.exchange(now) != now) tell([this] { if (changed) changed(); }); // one desktop makes way for the other: that is no news yet
+                before = now;
             }
             Sleep(8);
         }
@@ -427,6 +577,15 @@ private:
         QElapsedTimer clock;
         clock.start();
         qint64 due = 0;
+        int cw = 0, ch = 0;         // of what is in the copy
+        bool away = false;          // the picture comes from the helper
+        auto show = [&] {
+            D3D11_MAPPED_SUBRESOURCE m;
+            if (!copy || FAILED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
+            std::lock_guard<std::mutex> g(gate); // else this one could take the place of the question
+            if (!(away = asks())) put(static_cast<uint8_t *>(m.pData), cw, ch, int(m.RowPitch), false);
+            context->Unmap(copy.Get(), 0);
+        };
         MONITORINFO mi{};
         mi.cbSize = sizeof mi;
         timeBegin();
@@ -441,6 +600,7 @@ private:
             ComPtr<cap::IDirect3D11CaptureFrame> frame, next;
             while (SUCCEEDED(pool->TryGetNextFrame(&next)) && next) shut(frame.Get()), frame = next, next.Reset(); // the newest one
             if (!frame) { // nothing new yet: look again soon, or a picture would wait for a whole turn
+                if (bool ask = [this] { std::lock_guard<std::mutex> g(gate); return asks(); }(); ask != away) away = ask, away ? void() : show(); // the question is over
                 Sleep(rate > 60 ? 1 : 4);
                 continue;
             }
@@ -460,11 +620,8 @@ private:
                     copy.Reset();
                     if (FAILED(device->CreateTexture2D(&have, nullptr, &copy))) copy.Reset();
                 }
-                D3D11_MAPPED_SUBRESOURCE m;
-                if (copy && (context->CopyResource(copy.Get(), texture.Get()), SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m)))) {
-                    put(static_cast<uint8_t *>(m.pData), int(qMin<UINT>(t.Width, UINT(qMax<INT32>(is.Width, 0)))), int(qMin<UINT>(t.Height, UINT(qMax<INT32>(is.Height, 0)))), int(m.RowPitch), false);
-                    context->Unmap(copy.Get(), 0);
-                }
+                cw = int(qMin<UINT>(t.Width, UINT(qMax<INT32>(is.Width, 0)))), ch = int(qMin<UINT>(t.Height, UINT(qMax<INT32>(is.Height, 0))));
+                if (copy) context->CopyResource(copy.Get(), texture.Get()), show();
             }
             shut(frame.Get());
             if (is.Width > 0 && is.Height > 0 && (is.Width != size.Width || is.Height != size.Height)) { // the window has another size now

@@ -34,6 +34,9 @@
 #include "elo.h"
 #include "chat.h"
 #include "update_key.h"
+#ifdef _WIN32
+#include "win/admin.h"
+#endif
 #include "../vendor/monocypher-ed25519.h"
 #include "../vendor/monocypher.h"
 #include <ctype.h>
@@ -114,7 +117,7 @@ struct peer {
     int in6;             /* and whether it has the IPv6 address of the network */
     int chat, lists;     /* and whether it has the chat, and tells what it has (0.7.0) */
     int voice, screen;   /* calls (0.9.0), and the screen (0.10.0) */
-    int remote, lets;    /* its PC can be used from far away, if its person says yes (0.25.0); or said so already, for this one */
+    int remote, lets, admin; /* its PC can be used from far away, if its person says yes (0.25.0); or said so already, for this one; also as administrator (0.27.0) */
     int group;           /* the chat and the calls of a network (0.12.0), and what it does there: see group.h */
     int seat_flags, seat_what, voice_n;
     uint8_t seat_net[8], seat_call[8], seat_key[8], seat_told[8], watch_token[16];
@@ -208,7 +211,7 @@ static struct door doors[16];
 /* Who may use this PC without a question each time. It is said of a key and not
  * of a name or an address, only by the person of this PC, and it ends when that
  * friend is in none of my networks any more. */
-static struct trust { uint8_t pub[32]; int can; } trusts[MAX_TRUST];
+static struct trust { uint8_t pub[32]; int can, admin; } trusts[MAX_TRUST]; /* admin: on Windows, also as administrator, which only one of them can allow */
 static int ntrust;
 static char show_id[9];
 static int64_t show_at;
@@ -422,7 +425,10 @@ static int save_state(void)
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
     for (int i = 0; i < nspare; i++) fputs("card ", f), hex(f, b, card_pack(&spare[i], b)), fputs("\n", f);
-    for (int i = 0; i < ntrust; i++) fputs("trust ", f), hex(f, trusts[i].pub, 32), fprintf(f, "%d\n", trusts[i].can);
+    for (int i = 0; i < ntrust; i++) {
+        fputs("trust ", f), hex(f, trusts[i].pub, 32), fprintf(f, "%d\n", trusts[i].can);
+        if (trusts[i].admin) fputs("trust_admin ", f), hex(f, trusts[i].pub, 32), fputs("\n", f); /* a version that does not know it forgets it, and the person is asked again */
+    }
     int bad = fflush(f) || fsync(fileno(f));
     if (fclose(f) || bad || rename(tmp, state_path)) {
         say("cannot save the settings: %s", strerror(errno));
@@ -482,6 +488,10 @@ static void load_state(void)
                 else k[i] = (uint8_t)v;
             }
             if (!bad) trust_set(k, l[71] - '0');
+        } else if (!strncmp(l, "trust_admin ", 12)) { /* after that one of the same key */
+            uint8_t k[32];
+            const char *h = l + 12;
+            for (int i = 0, ok = unhex(&h, k, 32) == 32; ok && i < ntrust; i++) if (!memcmp(trusts[i].pub, k, 32)) trusts[i].admin = 1;
         }
     }
     int why = errno;
@@ -1973,11 +1983,22 @@ static void meet_in(struct peer *f, const uint8_t *b)
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
 enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, GATHER = 32, CARRY = 64, BRIDGED = 128 };
 /* answer me; I just sent you something, ask again; and since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first;
- * and since 0.25.0, whether this Elo knows what a request to use the PC is, and whether this friend needs no answer to it */
-enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16, REMOTE = 32, LETS = 64 };
+ * and since 0.25.0, whether this Elo knows what a request to use the PC is, and whether this friend needs no answer to it;
+ * and since 0.27.0, whether that can also be as administrator, as on Windows */
+enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16, REMOTE = 32, LETS = 64, ADMIN = 128 };
+#ifdef _WIN32
+#define MY_ADMIN ADMIN
+#else
+#define MY_ADMIN 0
+#endif
 static int trust_of(const uint8_t key_of[32])
 {
     for (int i = 0; i < ntrust; i++) if (!memcmp(trusts[i].pub, key_of, 32)) return trusts[i].can;
+    return 0;
+}
+static int trust_admin(const uint8_t key_of[32])
+{
+    for (int i = 0; i < ntrust; i++) if (!memcmp(trusts[i].pub, key_of, 32)) return trusts[i].admin;
     return 0;
 }
 static int trust_set(const uint8_t key_of[32], int can) /* -1 when there is no room */
@@ -1989,14 +2010,14 @@ static int trust_set(const uint8_t key_of[32], int can) /* -1 when there is no r
         return 0;
     }
     if (i == MAX_TRUST) return -1;
-    if (i == ntrust) memcpy(trusts[ntrust++].pub, key_of, 32);
+    if (i == ntrust) memcpy(trusts[ntrust++].pub, key_of, 32), trusts[i].admin = 0;
     trusts[i].can = can;
     return 0;
 }
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | REMOTE | (meet_on ? MEET : 0) | (carry_on ? LEND : 0) | (trust_of(p->card.pub) ? LETS : 0))};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | REMOTE | MY_ADMIN | (meet_on ? MEET : 0) | (carry_on ? LEND : 0) | (trust_of(p->card.pub) ? LETS : 0))};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -2032,7 +2053,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     p->bridged = b[0] & BRIDGED;
     int how = n > 1 ? b[1] : 0, soon = !p->meets && how & MEET;
     p->meets = how & MEET, p->knows = how & KNOWS;
-    if (p->remote != (how & REMOTE) || p->lets != (how & LETS)) p->remote = how & REMOTE, p->lets = how & LETS, dirty = 1;
+    if (p->remote != (how & REMOTE) || p->lets != (how & LETS) || p->admin != (how & ADMIN)) p->remote = how & REMOTE, p->lets = how & LETS, p->admin = how & ADMIN, dirty = 1;
     p->helps = p->meets || b[0] & CARRY;
     if (soon) for (int i = 0; i < MAX_PEERS; i++) if (peers[i].next_meet > now + 300) peers[i].next_meet = now + 300;
     /* before 0.21.0 it was on for everybody: that is not a yes */
@@ -3705,7 +3726,8 @@ static char *status(void)
         ADD(",\"carry\":%s,\"meets\":%s", !*p->ver || !p->knows ? "null" : p->carry ? "true" : "false", p->helps ? "true" : "false"); /* null: too old for that */
         ADD(",\"voice\":%s,\"screen\":%s", p->admitted && p->voice ? "true" : "false", p->chat && p->screen ? "true" : "false");
         ADD(",\"chat\":%s,\"unread\":%d", p->chat ? "true" : "false", chat_unread(p->id));
-        ADD(",\"remote\":%s,\"lets\":%s,\"trust\":%d", p->chat && p->remote ? "true" : "false", p->lets ? "true" : "false", trust_of(p->card.pub));
+        ADD(",\"remote\":%s,\"lets\":%s,\"admin\":%s,\"trust\":%d,\"trust_admin\":%s", p->chat && p->remote ? "true" : "false", p->lets ? "true" : "false", p->remote && p->admin ? "true" : "false",
+            trust_of(p->card.pub), trust_admin(p->card.pub) ? "true" : "false");
         ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
         for (int k = 0; k < 32; k++) ADD("%02x", p->card.pub[k]);
         ADD("\"}");
@@ -3821,12 +3843,19 @@ int chat_trust(const uint8_t id[4])
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].admitted && !memcmp(peers[i].id, id, 4)) return trust_of(peers[i].card.pub);
     return 0;
 }
+int chat_keeps(const uint8_t id[4])
+{
+    if (!MY_ADMIN) return -1;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].admitted && !memcmp(peers[i].id, id, 4)) return trust_admin(peers[i].card.pub);
+    return 0;
+}
 int chat_people(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0 && (clients[i].watch || clients[i].tray)) return 1;
     return 0;
 }
 static struct net *net_by_id(const char *h);
+static int id_is(const uint8_t k[32], const char *h);
 #include "group.h"
 #include "plug.h"
 /* "WHO TEXT", for say, offer, share, control, take, drop, filed and path */
@@ -3844,6 +3873,43 @@ static const char *chat_order(struct client *c, const char *what, char *arg)
     if (control && !p->remote) return "no_remote";
     return chat_command((int)(c - clients), what, p->id, p->card.name, rest ? rest : arg + strlen(arg));
 }
+#ifdef _WIN32
+/* A friend who uses this PC also as administrator, see win/admin.c.
+ *   on ID [KEY]      always, or only during the use with this key. It counts
+ *                    only from a program that runs as administrator itself:
+ *                    then Windows asked the person, and no other program can
+ *   off ID [KEY]     not any more, and anybody here may say that
+ *   hands ID KEY     the window that lets that friend in wants the helper */
+static uint8_t admin_key[8]; /* of the use that has it */
+static const char *as_admin(struct client *c, char *arg, char *out, size_t cap)
+{
+    char *who = strchr(arg, ' '), *use = who ? strchr(who + 1, ' ') : 0;
+    uint8_t k[8];
+    if (who) *who++ = 0;
+    if (use) *use++ = 0;
+    const int on = !strcmp(arg, "on");
+    const char *h = use;
+    struct peer *p = who ? peer_find(who) : 0;
+    if (!p || !p->admitted || !id_is(p->card.pub, who)) return "unknown";
+    if (use && (strlen(use) != 16 || unhex(&h, k, 8) != 8)) return "command";
+    if (!strcmp(arg, "hands")) {
+        if (!use || !chat_admin_now((int)(c - clients), p->id, k)) return "denied";
+        if (admin_runs() && memcmp(k, admin_key, 8)) return "busy"; /* somebody else is signed in here too, and has a friend at it */
+        strcpy(out, "got ");
+        if (admin_start(pipe_program(c->fd), out + 4, cap - 5)) return "helper";
+        memcpy(admin_key, k, 8), strcat(out, "\n");
+        return 0;
+    }
+    if (on ? !pipe_admin(c->fd) : !!strcmp(arg, "off")) return on ? "denied" : "command";
+    if (use) return chat_admin(p->id, k, on);
+    for (int i = 0; i < ntrust; i++) if (!memcmp(trusts[i].pub, p->card.pub, 32)) return trusts[i].admin = on, save_state(), NULL;
+    return on ? "unknown" : 0; /* that friend has to be let in without a question first */
+}
+void chat_admin_over(const uint8_t use[8]) { if (!memcmp(use, admin_key, 8)) admin_stop(); }
+#else
+static const char *as_admin(struct client *c, char *arg, char *out, size_t cap) { return (void)c, (void)arg, (void)out, (void)cap, "command"; }
+void chat_admin_over(const uint8_t use[8]) { (void)use; }
+#endif
 /* the person clicked the notice of a message: the chat of that friend comes up */
 static void show_chat(void)
 {
@@ -4090,6 +4156,12 @@ static void command(struct client *c, char *l)
         else {
             save_state();
             if (p->state == S_UP) about(p, 0), ask_soon(p);
+        }
+    } else if (!strcmp(l, "admin")) {
+        *out = 0, err = as_admin(c, arg, out, sizeof out);
+        if (!err && *out) {
+            client_send(c, out);
+            return;
         }
     } else if (!strcmp(l, "let_go")) { /* whoever is using this PC stops now */
         chat_let_go();
@@ -4485,6 +4557,7 @@ int main(int argc, char **argv)
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            trust ID 0..7 (uses this PC without asking: 1 mouse + 2 keyboard + 4 controller) | let_go (ends it now) | out ID (that friend also has to ask the next time)\n"
+                            "            admin on|off ID (Windows: that friend also gets to what belongs to the administrator)\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
         }
@@ -4594,6 +4667,9 @@ int main(int argc, char **argv)
         }
     }
     say("closing");
+#ifdef _WIN32
+    admin_stop();
+#endif
     if (is_on) net_down();
     if (helper_closing) helper_wait(3000), helper_stop(); /* also when it was disconnected just before */
     if (save_at) save_state();

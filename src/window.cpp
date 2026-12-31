@@ -888,6 +888,12 @@ static void copy_text(const QString &s) { QGuiApplication::clipboard()->setText(
 // As tall as its text needs at this width, now and when the text changes.
 // A height that fits the screen of a small notebook, title bar included.
 static int fits(const QWidget *w, int h) { return qMin(h, w->screen()->availableGeometry().height() - 40); }
+// One that grew stays on the screen, with the buttons at its end. On Wayland the desktop sees to that.
+static void stay(QWidget *w)
+{
+    const QRect all = w->screen()->availableGeometry(), f = w->frameGeometry();
+    if (w->isVisible() && f.bottom() > all.bottom() && f.top() > all.top()) w->move(f.x(), qMax(all.top(), f.y() - f.bottom() + all.bottom()));
+}
 static void fit_to(QWidget *w)
 {
     // also the size that the layout above remembers of each card: something in it may have come or gone just now
@@ -895,6 +901,7 @@ static void fit_to(QWidget *w)
     w->layout()->invalidate(), w->layout()->activate();
     int h = w->layout()->hasHeightForWidth() ? w->layout()->totalHeightForWidth(w->width()) : w->sizeHint().height();
     w->setMinimumHeight(h), w->resize(w->width(), h);
+    if (w->isWindow() && w->isVisible()) stay(w), QTimer::singleShot(0, w, [w] { stay(w); }); // and again once it has its frame
 }
 class CodeDialog : public QDialog {
 public:
@@ -948,7 +955,7 @@ public:
     void explain(Card *c, QPushButton *over) { msg->hide(), c->in->insertWidget(c->in->indexOf(over), msg); }
     void say(const QString &t, bool bad) { tint(msg, bad ? look::trouble : look::text), msg->setText(t), msg->setVisible(!t.isEmpty()), fit(); }
     void fit() { fit_to(this); }
-    void showEvent(QShowEvent *) override { fit(); }
+    void showEvent(QShowEvent *e) override { fit(), QDialog::showEvent(e); } // that one finds its place, for the size that it has now
     QJsonObject net(const QString &id) const
     {
         for (const auto &n : s->now["nets"].toArray()) if (n.toObject()["id"].toString() == id) return n.toObject();
@@ -1412,7 +1419,7 @@ public:
         for (int i = 0; i < tabs->count(); i++) tabs->widget(i)->resize(width(), tabs->widget(i)->height()), fit_to(tabs->widget(i)), tall = qMax(tall, tabs->widget(i)->minimumHeight());
         layout()->activate();
         const int h = layout()->contentsMargins().top() + layout()->itemAt(0)->sizeHint().height() + layout()->spacing() + bar + tall;
-        setMinimumHeight(qMin(h, fits(this, h))), resize(width(), fits(this, h));
+        setMinimumHeight(qMin(h, fits(this, h))), resize(width(), fits(this, h)), stay(this);
     }
     void connection(const QJsonObject &p, bool up)
     {
@@ -2321,7 +2328,7 @@ public:
             for (QWidget *p : pages) p->resize(w, p->height()), fit_to(p), h = qMax(h, bar + p->minimumHeight());
             if (h <= fits(this, h)) break;
         }
-        setMinimumHeight(fits(this, h)), resize(width(), fits(this, h));
+        setMinimumHeight(fits(this, h)), resize(width(), fits(this, h)), stay(this);
     }
     void show_folder()
     {
@@ -2611,7 +2618,7 @@ public:
                 act(T("Chat…", "Conversar…"), [=, this] { chats->show(id); });
                 if (d["up"].toBool()) act(T("Send a file…", "Mandar um arquivo…"), [=, this] { chats->show(id), chats->windows[id]->browse(); });
                 if (d["screen"].toBool() && !chats->mine) act(T("Share screen…", "Compartilhar tela…"), [=, this] { chats->show(id), chats->ask_share(id, chats->windows[id]); });
-                if (d["remote"].toBool() && !chats->asked(id)) act(d["lets"].toBool() ? T("Use this PC", "Usar este PC") : T("Ask for remote access", "Pedir acesso remoto"), [=, this] { chats->show(id), chats->ask_control(id); });
+                if (d["remote"].toBool() && !chats->asked(id)) for (bool as : {false, true}) if (!as || d["admin"].toBool()) act(remote::name_of(d, as), [=, this] { chats->show(id), chats->ask_control(id, as); });
                 m.addSeparator();
             }
             act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });

@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #endif
 
-#define ELO_VERSION "0.26.0"
+#define ELO_VERSION "0.27.0"
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96
 #define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */

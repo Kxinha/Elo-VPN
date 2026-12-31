@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 // Using the PC of a friend: what the mouse, the keyboard and the controller do
@@ -165,6 +166,17 @@ public:
     static bool possible();         // now, without starting anything
 };
 enum : unsigned { Theirs = 0x456c6f31 }; // on Windows all that a friend does carries it
+// Windows, while a friend may also use what belongs to the administrator: the
+// small helper that the service brings for it, see win/admin.c. The capture shows
+// what it sees, and the hands press through it.
+class Admin {
+public:
+    virtual ~Admin() = default;
+    virtual void end() = 0;         // no more news after this
+    // two: its pipes, as the service said it. did: as the one of Owner. over: it
+    // ended by itself. Both from a thread of its own
+    static std::shared_ptr<Admin> make(const std::string &two, Owner::Did did, std::function<void()> over);
+};
 
 // The mouse and the keyboard of this PC while they work in the other one: also
 // the keys that the desktop keeps for itself, and the mouse without an edge.
@@ -217,6 +229,8 @@ public:
     // Windows does not say who pressed the keys that throw the friend out: they may
     // be those of the friend, meant for something in this PC
     static bool their_alarm() { return clock() - alarm_at < 500; }
+    // nor does X11 say who clicked a button of Elo here
+    static bool their_click() { return clock() - click_at < 1000; }
     ~Puppet() { release(); }
     // all the bytes that came, in pieces of any size. False: this is not from an Elo
     template <class Shown> bool feed(const uint8_t *b, size_t n, Shown other)
@@ -239,7 +253,7 @@ private:
     std::shared_ptr<Hands> h;
     std::unique_ptr<PadsOut> pads;
     std::atomic<int> can{0};
-    static inline std::atomic<int64_t> alarm_at{-1000000}; // when the friend pressed that key
+    static inline std::atomic<int64_t> alarm_at{-1000000}, click_at{-1000000}; // when the friend pressed that key, and a button of the mouse or let go of it
     int64_t until = 0, busy_at = 0; // the friend waits until then
     unsigned busy = 0;              // controllers of this PC that somebody plays with
     static int64_t clock() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -302,6 +316,7 @@ private:
             bool on = b[1];
             if (on == bool(buttons >> b[0] & 1)) return;
             buttons = on ? buttons | 1u << b[0] : buttons & ~(1u << b[0]);
+            click_at = clock();
             h->button(b[0], on);
         }
     }

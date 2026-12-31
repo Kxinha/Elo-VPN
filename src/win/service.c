@@ -7,6 +7,7 @@
  *   elod uninstall      "elod uninstall purge" also forgets what the windows remember
  *   elod update DIR     checks a downloaded version and installs it
  *   elod helper ...     the child process that talks with the router
+ *   elod hands          the one for a friend who uses this PC as administrator, see admin.c
  *   elod COMMAND        the same commands as on Linux
  *
  * It runs only while the icon or the window is open. They talk with it
@@ -17,6 +18,7 @@
 #include "../update_key.h"
 #include "../../vendor/monocypher-ed25519.h"
 #include "../../vendor/monocypher.h"
+#include "admin.h"
 #include "link.h"
 #include "names.h"
 #include <aclapi.h>
@@ -71,7 +73,7 @@ void win_log(const char *b, int n)
     }
     ReleaseSRWLockExclusive(&l);
 }
-static void note(const char *what, DWORD e)
+void win_note(const char *what, DWORD e)
 {
     char b[300];
     int n = snprintf(b, sizeof b, "%s: %s\n", what, sys_error(-(int)(SYS_ERROR + e)));
@@ -199,7 +201,7 @@ int pipe_open(const char *name)
 {
     pipe_name = wide(name);
     HANDLE h = instance(1);
-    if (h == INVALID_HANDLE_VALUE) return note("pipe", GetLastError()), -1;
+    if (h == INVALID_HANDLE_VALUE) return win_note("pipe", GetLastError()), -1;
     kick = CreateEventW(0, FALSE, FALSE, 0), stop_pipes = CreateEventW(0, TRUE, FALSE, 0);
     for (int i = 0; i < PIPES; i++) pipes[i].in.hEvent = CreateEventW(0, TRUE, FALSE, 0), pipes[i].out.hEvent = CreateEventW(0, TRUE, FALSE, 0);
     pipe_thread = CreateThread(0, 0, pipes_loop, h, 0, 0);
@@ -251,6 +253,27 @@ void pipe_close(int c)
     if (pipes[c].state != FREE) pipes[c].state = CLOSING;
     ReleaseSRWLockExclusive(&plock);
     SetEvent(kick);
+}
+
+/* who is at the other end */
+unsigned long pipe_program(int c)
+{
+    ULONG pid = 0;
+    return GetNamedPipeClientProcessId(pipes[c].h, &pid) ? pid : 0;
+}
+/* Whether it runs as administrator now, and not only could: Windows asked the
+ * person. The pipe lets the service learn that, and no more (link.h). */
+int pipe_admin(int c)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof sid;
+    HANDLE t = 0;
+    BOOL is = FALSE;
+    if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, 0, sid, &n) || !ImpersonateNamedPipeClient(pipes[c].h)) return 0;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &t) || !CheckTokenMembership(t, sid, &is)) is = FALSE;
+    if (t) CloseHandle(t);
+    if (!RevertToSelf()) ExitProcess(1); /* never go on as somebody else */
+    return is;
 }
 
 /* ---- the other end, for the command line */
@@ -379,7 +402,7 @@ int helper_spawn(uint16_t port, const char *stun, const char *what)
         _snwprintf(cmd, cap, L"\"%ls\" helper %u \"%ls\" \"%ls\"", exe, port, st, wh);
         UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &in, sizeof in, 0, 0);
         ok = CreateProcessAsUserW(token, exe, cmd, 0, 0, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, 0, 0, &si.StartupInfo, &pi);
-        if (!ok) note("helper", GetLastError());
+        if (!ok) win_note("helper", GetLastError());
         DeleteProcThreadAttributeList(si.lpAttributeList);
     }
     free(cmd), free(st), free(wh), free(si.lpAttributeList), CloseHandle(in);
@@ -730,6 +753,7 @@ int main(void)
     if (n == 2 && !strcmp(a[1], "install")) return install();
     if ((n == 2 || (n == 3 && !strcmp(a[2], "purge"))) && !strcmp(a[1], "uninstall")) return uninstall(n == 3);
     if (n == 3 && !strcmp(a[1], "update")) return update(w[2]);
+    if (n == 2 && !strcmp(a[1], "hands")) return admin_main();
     if (port_start()) return 1;
     if (n == 5 && !strcmp(a[1], "helper")) return helper_run(1, (uint16_t)atoi(a[2]), a[3], a[4]), 0;
     r = elo_main(n, a);

@@ -37,7 +37,7 @@ public:
     std::function<void(QString why)> failed; // no text: the person changed their mind
     std::function<void()> over;              // the window closed, or the desktop stopped it
     std::function<void()> stale;             // of one that is used from far away: the screens of this PC changed, a new one has to take its place
-    std::function<void()> changed;           // of that one too: barred() says something else
+    std::function<void()> changed;           // of that one too: barred() says something else now
     virtual ~Capture() = default;
     virtual void start(const Want &w) = 0;
     virtual void speed(int fps) = 0;         // from now on
@@ -77,7 +77,12 @@ public:
     virtual QList<QSize> screens() { return {}; }                  // the ones it can change to, from left to right: only their shape is right with every scale
     virtual int screen() { return 0; }
     virtual void screen(int) {}                                    // in the thread of the interface
-    virtual bool barred() { return false; }                        // the window in front takes nothing from a program like this one
+    // Windows: why the friend cannot go on there. The window in front runs as
+    // administrator, and takes nothing from a program like this one; something is
+    // asked on a desktop of its own, as that permission is; or the PC is locked.
+    enum { Open, Above, Asks, Locked };
+    virtual int barred() { return Open; }
+    virtual void admin(const std::shared_ptr<control::Admin> &) {} // with it the first two are no obstacle; null: not any more
 
     struct Target { quintptr id; bool window; QString name; QImage picture; };
     static std::vector<Target> targets();    // Windows

@@ -349,6 +349,9 @@ def qmp(*cmds):
     k.close(); return r
 def press_(*k): qmp({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': x} for x in k]}}) # all together
 def push_(x, y): qmp({'execute': 'input-send-event', 'arguments': {'events': [{'type': 'rel', 'data': {'axis': a, 'value': v}} for a, v in (('x', x), ('y', y))]}}) # the mouse of this machine
+def looks(): # what this machine shows, as bytes
+    qmp({'execute': 'screendump', 'arguments': {'filename': f'{T}/looks.ppm'}}); return open(f'{T}/looks.ppm', 'rb').read()
+def alike(a, b): return len(a) == len(b) and sum(x == y for x, y in zip(a[::7], b[::7])) * 7 / len(a) # as a part of 1
 def screen(name): qmp({'execute': 'screendump', 'arguments': {'filename': f'{WORK}/{name}.png', 'format': 'png'}})
 def joins():
     """Windows as the owner: an invitation for one friend, the photo before the yes, and the dialogs."""
@@ -407,23 +410,28 @@ def behind():
     elo('b', 'quit'); time.sleep(1.5); result('nothing left behind', route() == '0', route())
     for i in ('lana', 'lanb'): ns('rb', f'bridge link set dev {i} isolated off')
     start('b', keep=True); t = until(lambda: via('LAN'), 25); result('they see each other: straight', t is not None and route() == '0' and check_ping() == 3, f"{t}s {st('b')['peers'][0]['via']} {route()}")
-def remote():
-    """A friend who needs no question uses this Windows: nobody opened a window, the icon lets the friend in."""
+def person(name, line, high=False): # in the session of who sits there; high: as administrator
+    win(f"""Set-Content C:\\testes\\{name}.cmd '{line}'; schtasks /create /f /tn {name} /sc once /st 00:00 /ru ia /it {'/rl highest ' if high else ''}/tr C:\\testes\\{name}.cmd | Out-Null; schtasks /run /tn {name} | Out-Null""", ok=False)
+def there(what): return win(f'(Get-Process {what} -ErrorAction SilentlyContinue | Measure-Object).Count', ok=False).strip()
+def lets_in(): # a friend, without a question, and only the icon is open
     if not SETUP:
         put(*(f'{BUILD}/win/{ARCH}/{x}' for x in ('elo.exe', 'elo-window.exe')))
         win('Copy-Item C:\\testes\\elo.exe,C:\\testes\\elo-window.exe "C:\\Program Files\\Elo\\"')
-    a, b = up(); elo('b', 'trust', st('b')['peers'][0]['id'], '3')
-    def person(name, line): # in the session of who sits there
-        win(f"""Set-Content C:\\testes\\{name}.cmd '{line}'; schtasks /create /f /tn {name} /sc once /st 00:00 /ru ia /it /tr C:\\testes\\{name}.cmd | Out-Null; schtasks /run /tn {name} | Out-Null""", ok=False)
+    if os.environ.get('SCALE'): person('scale', 'C:\\testes\\wintool.exe scale ' + os.environ['SCALE']); time.sleep(3) # as on most notebooks
+    up(); i = st('b')['peers'][0]['id']; elo('b', 'trust', i, '3'); return i
+def guest(n): # what that friend does, by its number in t_remote.cpp
+    d = f'{T}/guest'; os.makedirs(d, exist_ok=True)
+    return sp.Popen(f'exec ip netns exec pa env -u DISPLAY -u WAYLAND_DISPLAY DRIVES={n} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d} XDG_CONFIG_HOME={d} QT_QPA_PLATFORM=offscreen {BUILD}/t_remote {T}/a.sock guest {d}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+def remote():
+    """A friend who needs no question uses this Windows: nobody opened a window, the icon lets the friend in."""
+    lets_in()
     def down(): # the keys that are pressed now
         win('Remove-Item C:/testes/held.txt -ErrorAction SilentlyContinue', ok=False); person('held', 'C:\\testes\\wintool.exe held C:\\testes\\held.txt'); t = time.time()
         while 'end' not in (r := win('Get-Content C:/testes/held.txt -ErrorAction SilentlyContinue', ok=False)) and time.time() < t + 10: time.sleep(.3)
         return r.strip()
-    def there(what): return win(f'(Get-Process {what} -ErrorAction SilentlyContinue | Measure-Object).Count', ok=False).strip()
     person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray'); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt'); e = time.time() + 60 # the person may just be logging in
     while time.time() < e and (there('elo'), 'size' in win('Get-Content C:/testes/seen.txt', ok=False)) != ('1', True): time.sleep(2); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt') if there('wintool') == '0' else None; person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray') if there('elo') == '0' else None
-    result('only the icon is there', (there('elo'), there('elo-window')) == ('1', '0')); d = f'{T}/guest'; os.makedirs(d, exist_ok=True)
-    guest = lambda n: sp.Popen(f'exec ip netns exec pa env -u DISPLAY -u WAYLAND_DISPLAY DRIVES={n} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d} XDG_CONFIG_HOME={d} QT_QPA_PLATFORM=offscreen {BUILD}/t_remote {T}/a.sock guest {d}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    result('only the icon is there', (there('elo'), there('elo-window')) == ('1', '0'))
     g = guest(1)
     for x in g.stdout:
         print(x, end='', flush=True)
@@ -454,6 +462,116 @@ def remote():
     e = time.time() + 25
     while time.time() < e and there('elo-window') != '0': time.sleep(1)
     result('the window that nobody saw is gone', (there('elo'), there('elo-window')) == ('1', '0')); win('Get-Process wintool,elo -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False)
+def admin():
+    """The same friend also as administrator: what Windows asks, its windows, who sits there, and the lock."""
+    i = lets_in(); tray = 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray'; f = lambda n: f'C:\\testes\\{n}.txt'
+    def said(n, t=8): # what is in that file, once somebody wrote it
+        e = time.time() + t
+        while not (r := win(f'Get-Content {f(n)} -ErrorAction SilentlyContinue', ok=False).strip()) and time.time() < e: time.sleep(.4)
+        return r
+    hands = lambda: win("""(Get-CimInstance Win32_Process -Filter "Name='elod.exe'" | Where-Object CommandLine -like '* hands' | Measure-Object).Count""", ok=False).strip()
+    ask = lambda n: person(n, f'C:\\testes\\wintool.exe ask {f(n)}')
+    e = time.time() + 60 # the person may just be logging in
+    while time.time() < e and there('elo') != '1': person('tray', tray); time.sleep(2)
+    me = lambda: st('b')['peers'][0]
+    person('sneak', f'"C:\\Program Files\\Elo\\elod.exe" admin on {i} > {f("sneak")} 2>&1'); person('sneak2', f'"C:\\Program Files\\Elo\\elod.exe" admin hands {i} 0011223344556677 > {f("sneak2")} 2>&1')
+    r = said('sneak'), said('sneak2'), me()['trust_admin']; result('a program of the person cannot allow it', r == ('err denied', 'err denied', False), str(r))
+    result('the friend knows that it can be allowed here', st('a')['peers'][0]['admin'] and not me()['admin'])
+    g = guest(3)
+    for x in g.stdout:
+        print(x, end='', flush=True)
+        if 'Windows asks now' in x: ask('one')
+        if 'says yes' in x: time.sleep(1); screen(KIND + '-admin-asks'); r = said('one', 1); press_('alt', 'y'); result('only the yes of who sits there counted', r == '' and said('one') == 'administrator 1', r)
+    result('without it the friend waited for somebody there', g.wait(60) == 0 and hands() == '0')
+    elo('b', 'admin', 'on', i); result('an administrator allows it', me()['trust_admin']); g = guest(4)
+    for x in g.stdout:
+        print(x, end='', flush=True)
+        if 'Windows asks now' in x: screen(KIND + '-admin-sign'); result('one helper, for this', hands() == '1'); ask('two')
+        if 'asks once more' in x: r = said('two'); result('the yes of the friend counted', r == 'administrator 1', r); ask('three')
+        if 'moves the mouse\n' in x: push_(30, 10)
+        if 'window of the administrator comes' in x: result('and the no as well', said('three', 1) == ''); person('high', f'C:\\testes\\wintool.exe window {f("high")}', high=True)
+        if 'mouse over it' in x: r = said('high').split('\n'); result('it took the mouse and the keys', all(k in r for k in ('left 1', 'left 0', 'key 1e 1', 'key 1e 0', 'key 2e 1', 'key 2e 0')), str(r[-12:])); push_(30, 10)
+        if 'locks it' in x: win('Get-Process wintool -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False); person('lock', 'rundll32.exe user32.dll,LockWorkStation')
+        if 'a lock keeps me out' in x: time.sleep(1); was = looks() # the friend begins to press a moment later
+        if 'keys at the lock' in x:
+            screen(KIND + '-admin-locked'); r = alike(was, looks()); result('and nothing of the friend came there', r > .97, f'{r:.3f}'); press_('ret'); time.sleep(2)
+            for k in 'ia': press_(k); time.sleep(.1)
+            screen(KIND + '-admin-lock-open'); press_('ret')
+        if 'for the last time' in x: ask('four')
+        if 'at the question' in x: press_('ctrl', 'f3'); time.sleep(1); screen(KIND + '-admin-out')
+    result('the friend was administrator, until who sits there ended it', g.wait(60) == 0); time.sleep(1); press_('esc')
+    result('the helper is gone, and that friend has to ask', hands() == '0' and (me()['trust'], me()['trust_admin']) == (0, False), f"{hands()} {me()['trust']} {me()['trust_admin']}")
+    win('Get-Process wintool,elo -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False)
+UI = r"""# in the session of the person: C:\testes\ui.do says NAME|TITLE|press. Finds what has this name in the windows of Elo, or only in those
+# whose title begins so, waits for it, and with press clicks it as the person would. ui.txt then says where that is, as parts of the
+# screen, and all the names that are in sight
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+$A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition; $do = 'C:\testes\ui.do'; $out = 'C:\testes\ui.txt'
+while (1) {
+    if (!(Test-Path $do)) { Start-Sleep -Milliseconds 50; continue }
+    $name, $of, $press = (Get-Content $do) -split '\|'; Remove-Item $do; $end = (Get-Date).AddSeconds(12)
+    do {
+        $ids = @((Get-Process elo-window -ErrorAction SilentlyContinue).Id); $seen = @(); $hit = $null
+        foreach ($w in $A::RootElement.FindAll('Children', $all)) {
+            try {
+                if ($w.Current.ProcessId -notin $ids -or ($of -and $w.Current.Name -notlike "$of*")) { continue }
+                foreach ($e in $w.FindAll('Descendants', $all)) { $c = $e.Current; if ($c.IsOffscreen -or !$c.Name) { continue }; $seen += $c.Name; if ($c.Name -eq $name -and $c.IsEnabled) { $hit = $c.BoundingRectangle } }
+            } catch {} # it went away meanwhile
+        }
+        if (!$hit) { Start-Sleep -Milliseconds 100 }
+    } while (!$hit -and (Get-Date) -lt $end)
+    $at = 'nowhere'
+    if ($hit) {
+        $s = $A::RootElement.Current.BoundingRectangle # both may be points of a screen that is not scaled: their parts are right in any case
+        $at = [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:f4} {1:f4}', ($hit.X + $hit.Width / 2) / $s.Width, ($hit.Y + $hit.Height / 2) / $s.Height)
+        if ($press) { & C:\testes\wintool.exe click $at.Split(' ')[0] $at.Split(' ')[1] }
+    }
+    @($at) + $seen | Set-Content "$out.new" -Encoding utf8; Move-Item "$out.new" $out -Force
+}
+"""
+def asks():
+    """A friend asks for this Windows as administrator, and a person clicks here: what Elo asks, what Windows asks, the sign that both see, and what changes meanwhile."""
+    i = lets_in(); elo('b', 'trust', i, '0'); me = lambda: st('b')['peers'][0]
+    with open(f'{T}/ui.ps1', 'w') as o: o.write(UI)
+    put(f'{T}/ui.ps1')
+    def ui(name, press=True, of=''):
+        r = win(f"""cd C:\\testes; Remove-Item ui.txt -ErrorAction SilentlyContinue; Set-Content ui.new '{name}|{of}|{'press' if press else ''}'; Move-Item ui.new ui.do -Force; $e = (Get-Date).AddSeconds(25)
+while (!(Test-Path ui.txt) -and (Get-Date) -lt $e) {{ Start-Sleep -Milliseconds 50 }}; Get-Content -Encoding UTF8 ui.txt -ErrorAction SilentlyContinue""", ok=False).strip(); l = [x.strip() for x in r.split('\n')]
+        if l[0] in ('', 'nowhere'): print(f'INFO no {name} here: {l[1:]}'); screen(f'{KIND}-asks-no-{name.split()[0]}')
+        return l
+    def windows(*k): # its question, and the answer
+        e = time.time() + 15
+        while time.time() < e and there('consent') == '0': time.sleep(.1)
+        time.sleep(1); screen(f'{KIND}-asks-windows'); press_(*k); time.sleep(.6)
+    def friend(name): # presses that, in the sign
+        l = ui(name, False, 'Remote access')
+        with open(f'{T}/guest/new', 'w') as o: o.write(l[0])
+        os.rename(f'{T}/guest/new', f'{T}/guest/press'); time.sleep(.8); return ui('Hide' if name == 'No' else 'No' if name == 'Stop' else 'Show' if name == 'Hide' else 'Hide', False, 'Remote access')
+    hands = lambda: win("""(Get-CimInstance Win32_Process -Filter "Name='elod.exe'" | Where-Object CommandLine -like '* hands' | Measure-Object).Count""", ok=False).strip()
+    has = lambda l, t: any(t in x for x in l); admin_ = 'Also as administrator'; e = time.time() + 60 # the person may just be logging in
+    while time.time() < e and there('elo-window') != '1': person('open', 'start "" "C:\\Program Files\\Elo\\elo-window.exe"'); time.sleep(3)
+    person('ui', 'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\\testes\\ui.ps1')
+    elo('b', 'show', i); g = guest(5)
+    for x in g.stdout:
+        print(x, end='', flush=True)
+        if 'asked as administrator' in x:
+            l = ui('Accept', False); screen(f'{KIND}-asks-chat'); result('the chat says as what', has(l, 'wants to use your PC as administrator'))
+            ui('Accept'); l = ui('Let in', False); screen(f'{KIND}-asks-elo'); result('so does the question of Elo', has(l, 'asks for it') and admin_ in l)
+            ui('Let in'); windows('esc'); l = ui('Let in', False); screen(f'{KIND}-asks-no'); result('no to Windows: nobody is in', has(l, 'Windows did not get your yes') and hands() == '0')
+            ui(admin_); ui('Let in'); windows('alt', 'y')
+        if 'I press Stop' in x: l = friend('Stop'); screen(f'{KIND}-asks-sure'); result('Elo asks the friend first', has(l, 'End the access?') and hands() == '1')
+        if 'then No' in x: result('and goes on', has(friend('No'), 'is using this PC as administrator'))
+        if 'I hide the sign' in x: l = friend('Hide'); screen(f'{KIND}-asks-hidden'); result('only the dot is left', l[0] != 'nowhere' and not has(l, 'is using this PC'))
+        if 'bring it back' in x: result('the sign is back', has(friend('Show'), 'is using this PC as administrator'))
+        if 'take it away' in x: ui('Change'); ui(admin_); time.sleep(1); result('the helper goes at once', hands() == '0')
+        if 'give it back' in x:
+            ui(admin_); windows('esc'); l = ui('Done', False); screen(f'{KIND}-asks-change'); result('that no counts too', has(l, 'Windows did not get your yes') and hands() == '0')
+            ui(admin_); windows('alt', 'y')
+        if 'they press Stop' in x: ui('Done'); ui('Stop', of='Remote access')
+        if 'asked without it' in x:
+            ui('Accept'); l = ui('Let in', False); result('then it is not marked, and nobody asks for it', admin_ in l and not has(l, 'asks for it')); ui('Let in'); time.sleep(1); result('nor does Windows', there('consent') == '0')
+    result('the friend was in twice', g.wait(60) == 0); result('nothing is allowed for good', hands() == '0' and (me()['trust'], me()['trust_admin']) == (0, False))
+    win("Stop-ScheduledTask ui; Get-Process wintool,elo-window -ErrorAction SilentlyContinue | Stop-Process -Force; Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object CommandLine -like '*ui.ps1*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }", ok=False)
 def again():
     """On a busy PC Windows still takes the card of before away when the service starts, and the new one goes with it."""
     topo(E_, E_); start('b', name='Bob'); ready('b'); n = int(os.environ.get('TIMES', 5))
@@ -490,7 +608,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'bridge', 'knock', 'joins', 'remote', 'again', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'bridge', 'knock', 'joins', 'remote', 'admin', 'asks', 'again', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

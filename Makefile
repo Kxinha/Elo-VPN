@@ -154,6 +154,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
+	ASAN_OPTIONS=detect_leaks=0 QT_QPA_PLATFORM=offscreen:configfile=tests/screen.json build/t_remote rights
 	build/fuzz_chat
 	build/fuzz_group
 	build/fuzz_join

@@ -22,8 +22,8 @@ programs() { # ARCH
   link='-static -Wl,--gc-sections,--dynamicbase,--nxcompat,--no-insert-timestamp'; [ $a = i686 ] || link="$link,--high-entropy-va"
   for p in SERVICE TRAY MEDIA; do $a-w64-mingw32-windres -D$p -I"$made" -Ipackaging/windows -i packaging/windows/program.rc -o "$w/$p-$a.o"; done
   $cc $common -O2 -D__USE_MINGW_ANSI_STDIO=1 -o "$o/elod.exe" src/elod.c src/chat.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c \
-    src/win/port.c src/win/net.c src/win/service.c vendor/monocypher.c vendor/monocypher-ed25519.c "$w/SERVICE-$a.o" \
-    $link -lws2_32 -lmswsock -liphlpapi -lfwpuclnt -lbcrypt -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lntdll
+    src/win/port.c src/win/net.c src/win/service.c src/win/admin.c vendor/monocypher.c vendor/monocypher-ed25519.c "$w/SERVICE-$a.o" \
+    $link -lws2_32 -lmswsock -liphlpapi -lfwpuclnt -lbcrypt -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lntdll -luser32 -lgdi32 -lwtsapi32
   $cc $common -Os -DUNICODE -municode -mwindows -o "$o/elo.exe" src/win/tray.c "$w/TRAY-$a.o" $link -lshell32 -ladvapi32 -luser32
   VIDEO_OUT=$w/video-$a packaging/video.sh $a-w64-mingw32
   MEDIA_OUT=$w/media-$a packaging/media.sh $a-w64-mingw32

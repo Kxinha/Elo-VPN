@@ -11,6 +11,38 @@ static QSettings &file() { static QSettings f("elo", "elo"); return f; }
 static constexpr int Heights[] = {720, 1080, 4320}, Speeds[] = {30, 60, 120};
 static int usual() { return file().value("remote/can", int(control::Mouse | control::Keys)).toInt() & control::All; } // what the person marked the last time
 static bool first() { return file().value("remote/first", true).toBool(); } // whoever sits at this PC comes before the friend
+static QString name_of(const QJsonObject &f, bool admin) // of what asks for the PC of a friend
+{
+    const bool lets = f["lets"].toBool();
+    return admin ? T("Ask for access as administrator", "Pedir acesso como administrador") : lets ? T("Use this PC", "Usar este PC") : T("Ask for remote access", "Pedir acesso remoto");
+}
+// Only Windows keeps programs of the administrator away from the other ones, and
+// only it has something to allow here. The service believes a yes to that from
+// a program that runs as administrator itself, so this starts one, and Windows
+// asks the person. The programs that test the window say something else here.
+#ifdef Q_OS_WIN
+static void windows_asks(QWidget *over, const QString &what, std::function<void(bool)> done)
+{
+    auto ok = std::make_shared<bool>(false);
+    QThread *t = QThread::create([ok, what, h = reinterpret_cast<HWND>(over->window()->winId())] {
+        const std::wstring exe = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + "/elod.exe").toStdWString(), say = ("admin on " + what).toStdWString();
+        SHELLEXECUTEINFOW x{};
+        DWORD r = 1;
+        x.cbSize = sizeof x, x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, x.hwnd = h, x.lpVerb = L"runas", x.lpFile = exe.c_str(), x.lpParameters = say.c_str(), x.nShow = SW_HIDE;
+        (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if (ShellExecuteExW(&x) && x.hProcess) WaitForSingleObject(x.hProcess, 20000), GetExitCodeProcess(x.hProcess, &r), CloseHandle(x.hProcess);
+        CoUninitialize(), *ok = !r;
+    });
+    QObject::connect(t, &QThread::finished, t, &QObject::deleteLater);
+    QObject::connect(t, &QThread::finished, over, [ok, done] { done(*ok); });
+    t->start();
+}
+inline bool has_admin = true;
+inline std::function<void(QWidget *over, const QString &what, std::function<void(bool)> done)> as_admin = windows_asks;
+#else
+inline bool has_admin = false;
+inline std::function<void(QWidget *over, const QString &what, std::function<void(bool)> done)> as_admin;
+#endif
 }
 
 // One of the three things that a friend may use: a large button that stays in.
@@ -152,11 +184,14 @@ public:
 class ControlDialog : public QDialog {
 public:
     std::function<void(int can, bool sound, bool first)> go;
+    std::function<void(bool on, std::function<void(bool)> done)> as_admin; // Windows asks the person for the first
     Abilities *may = new Abilities;
     PadHelp *help = new PadHelp;
-    Switch *sound = new Switch, *first = new Switch;
+    Switch *sound = new Switch, *first = new Switch, *admin = new Switch;
+    QLabel *refused = label(T("Windows did not get your yes, so it stays off.", "O Windows não recebeu o seu sim, então fica desligado."), look::trouble, .93);
     QPushButton *yes, *no;
-    ControlDialog(QWidget *p, const QString &who, int can, bool with_sound, bool comes_first, bool live) : QDialog(p), yes(button(live ? T("Done", "Pronto") : T("Let in", "Liberar"), true)), no(live ? nullptr : button(T("Cancel", "Cancelar")))
+    // with_admin: the friend asked for that too; with live it is so already
+    ControlDialog(QWidget *p, const QString &who, int can, bool with_sound, bool comes_first, bool live, bool with_admin = false) : QDialog(p), yes(button(live ? T("Done", "Pronto") : T("Let in", "Liberar"), true)), no(live ? nullptr : button(T("Cancel", "Cancelar")))
     {
         setWindowTitle(T("Remote access", "Acesso remoto"));
         auto *v = new QVBoxLayout(this);
@@ -176,6 +211,10 @@ public:
         };
         if (sees) row(first, T("You come first", "Você tem prioridade"), T("When you use this PC, %1 waits 3 seconds.", "Quando você mexe, %1 espera 3 segundos.").arg(who));
         else first->setParent(this), first->hide();
+        if (remote::has_admin) row(admin, T("Also as administrator", "Também como administrador"), (with_admin && !live ? T("%1 asks for it. ", "%1 pediu isso. ").arg(who) : QString())
+            + T("Answers when Windows asks for permission, and uses programs of the administrator. Only for somebody you trust. Windows asks you first, about elod.exe.", "Responde quando o Windows pede permissão e usa programas de administrador. Só para quem você confia. Antes o Windows pergunta a você, sobre o elod.exe."));
+        else admin->setParent(this), admin->hide();
+        c->in->addWidget(refused), refused->hide();
         row(sound, T("Sound of this PC", "Som deste PC"), T("Without Elo and the talk apps.", "Sem o Elo e os apps de conversa.")), v->addWidget(c);
         if (!live) {
             auto *a = label(Capture::asks(), look::soft, .95);
@@ -188,7 +227,7 @@ public:
                 connect(x, &QPushButton::clicked, this, [this, a, w] { Capture::chosen(true), a->setText(Capture::asks()), a->show(), w->hide(), fit_to(this); });
             }
         }
-        may->set(can), sound->set(with_sound), first->set(comes_first);
+        may->set(can), sound->set(with_sound), first->set(comes_first), admin->set(with_admin && remote::has_admin);
         auto *b = new QHBoxLayout;
         b->setSpacing(8);
         if (no) b->addWidget(no, 1), connect(no, &QPushButton::clicked, this, &QDialog::reject);
@@ -196,46 +235,130 @@ public:
         auto changed = [this, live] { if (help->fill(may->bits() & control::Pad)) fit_to(this); if (live) tell(); };
         may->news = changed, help->changed = [this, live] { fit_to(this); if (live) tell(); };
         for (Switch *x : {sound, first}) connect(x, &QAbstractButton::clicked, this, [x, changed] { x->set(!x->isChecked()), changed(); });
-        connect(yes, &QPushButton::clicked, this, [this, live] { accept(); if (!live) tell(); });
+        connect(admin, &QAbstractButton::clicked, this, [this, live] {
+            const bool on = !admin->isChecked();
+            admin->set(on), refused->hide(), fit_to(this);
+            if (live && on) ask([] {});
+            else if (live && as_admin) as_admin(false, {});
+        });
+        connect(yes, &QPushButton::clicked, this, [this, live] {
+            if (live) return accept();
+            auto in = [this] { accept(), tell(); };
+            admin->isChecked() ? ask(in) : in(); // that yes first: the friend comes in with all of it
+        });
         help->fill(can & control::Pad), resize(400, 10), yes->setFocus();
+    }
+    void ask(std::function<void()> then)
+    {
+        const QString was = yes->text();
+        for (QWidget *w : {static_cast<QWidget *>(yes), static_cast<QWidget *>(admin)}) w->setEnabled(false);
+        yes->setText(T("Answer Windows…", "Responda ao Windows…"));
+        as_admin(true, [this, was, then](bool ok) {
+            for (QWidget *w : {static_cast<QWidget *>(yes), static_cast<QWidget *>(admin)}) w->setEnabled(true);
+            yes->setText(was), activateWindow();
+            if (ok) return then();
+            admin->set(false), refused->show(), fit_to(this);
+        });
     }
     void tell()
     {
         remote::file().setValue("remote/can", may->bits()), remote::file().setValue("remote/sound", sound->isChecked()), remote::file().setValue("remote/first", first->isChecked());
         if (go) go(may->bits(), sound->isChecked(), first->isChecked());
     }
-    void showEvent(QShowEvent *) override { fit_to(this); }
+    void showEvent(QShowEvent *e) override { fit_to(this), QDialog::showEvent(e); }
 };
 
 // Over everything while somebody uses this PC: who it is, and the way to end it.
-// Wayland lets no program be there: the icon near the clock and the desktop
-// itself say it.
+// The friend sees it in the picture too, or would press in it without knowing.
+// Both can fold it, and then a red dot stays at the edge that brings it back. The
+// button ends it at once for the person here, and asks the friend first. Wayland
+// lets no program be there: the icon near the clock and the desktop itself say it.
 class Presence : public QWidget {
 public:
-    QLabel *text = label("", look::text, .95, true);
-    QTimer clock;
+    // to fold it, and with small the dot that is left
+    class Fold : public QAbstractButton {
+    public:
+        const bool small;
+        Fold(QWidget *p, bool s) : QAbstractButton(p), small(s)
+        {
+            setFixedSize(s ? QSize(46, 18) : QSize(26, 26)), setCursor(Qt::PointingHandCursor), setFocusPolicy(Qt::NoFocus);
+            setToolTip(s ? T("Show who is using this PC", "Mostrar quem está usando este PC") : T("Hide. The red dot brings it back.", "Esconder. O ponto vermelho traz de volta.")), setAccessibleName(s ? T("Show", "Mostrar") : T("Hide", "Esconder"));
+        }
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter g(this);
+            const double x = small ? 31 : width() / 2., y = height() / 2., d = small ? 2 : -2;
+            g.setRenderHint(QPainter::Antialiasing);
+            if (small) g.setPen(Qt::NoPen), g.setBrush(QColor(0xff, 0x6b, 0x6b)), g.drawEllipse(QPointF(15, y), 4.5, 4.5);
+            else if (underMouse()) g.setPen(Qt::NoPen), g.setBrush(look::raised), g.drawRoundedRect(rect(), 7, 7);
+            g.setPen(QPen(underMouse() ? look::text : look::soft, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g.drawPolyline(QPolygonF{{x - 4.5, y - d}, {x, y + d}, {x + 4.5, y - d}});
+        }
+    };
+    const QString who;
+    QLabel *text = label("", look::text, .95, true), *keys = label("Ctrl+F3", look::soft, .9);
+    QPushButton *halt = MyScreen::halt_button(), *no = button(T("No", "Não"), false, true);
+    Fold *fold = new Fold(this, false), *dot = new Fold(this, true);
+    QTimer clock, sure;             // sure: the friend was asked, and that ends by itself
     static bool can() { return !QGuiApplication::platformName().startsWith("wayland"); }
-    Presence(const QString &who, std::function<void()> stop) : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus)
+    Presence(const QString &w, std::function<void()> stop, bool as_admin = false) : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus), who(w), admin_(as_admin)
     {
         setAttribute(Qt::WA_ShowWithoutActivating), setAttribute(Qt::WA_TranslucentBackground), setWindowTitle(T("Remote access", "Acesso remoto"));
         auto *h = new QHBoxLayout(this);
-        auto *b = MyScreen::halt_button();
-        h->setContentsMargins(30, 6, 7, 6), h->setSpacing(12), h->addWidget(text), h->addWidget(label("Ctrl+F3", look::soft, .9)), h->addWidget(b), text->setWordWrap(false), b->setFocusPolicy(Qt::NoFocus);
-        connect(b, &QPushButton::clicked, this, [stop] { stop(); }, Qt::QueuedConnection); // it takes this window away
-        text->setText(text->fontMetrics().elidedText(T("%1 is using this PC", "%1 está usando este PC").arg(who), Qt::ElideRight, 360)), adjustSize();
-        const QRect r = QGuiApplication::primaryScreen()->availableGeometry();
-        move(r.x() + (r.width() - width()) / 2, r.y() + 8), show();
-#ifdef Q_OS_WIN // the friend does not need it in the picture. From Windows 10 2004 on
-        SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), 0x11 /* WDA_EXCLUDEFROMCAPTURE */);
-#endif
+        h->setSizeConstraint(QLayout::SetFixedSize), h->setSpacing(12), h->addWidget(text), h->addWidget(keys), h->addWidget(halt), h->addWidget(no), h->addWidget(fold), h->addWidget(dot), text->setWordWrap(false);
+        for (QPushButton *b : {halt, no}) b->setFocusPolicy(Qt::NoFocus);
+        connect(halt, &QPushButton::clicked, this, [this, stop] {
+            if (theirs() && !sure.isActive()) return sure.start(8000), fill();
+            QMetaObject::invokeMethod(qApp, stop, Qt::QueuedConnection); // it takes this window away
+        });
+        sure.setSingleShot(true), connect(&sure, &QTimer::timeout, this, &Presence::fill), connect(no, &QPushButton::clicked, this, [this] { sure.stop(), fill(); });
+        connect(fold, &QAbstractButton::clicked, this, [this] { folded(true); }), connect(dot, &QAbstractButton::clicked, this, [this] { folded(false); });
+        fill();
+        const QRect r = area();
+        // beside the middle, where the friend has the options of the remote access, and not over the buttons of a window
+        move(qMax(r.x(), qMin(r.center().x() + 160, r.right() - width() - 150)), r.y() + 8), show();
         connect(&clock, &QTimer::timeout, this, &QWidget::raise), clock.start(2000); // others want to be over everything too
     }
-    void mousePressEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && windowHandle()) windowHandle()->startSystemMove(); }
+    void admin(bool on) { if (std::exchange(admin_, on) != on) fill(); }
+    void folded(bool on)
+    {
+        if (on == small) return;
+        const int middle = x() + width() / 2;
+        if (on) was = pos();
+        small = on, sure.stop(), fill();
+        if (on) move(middle - width() / 2, area().y());
+        else move(was);
+    }
+    // whose click that was. Windows brings with it what SendInput gave it, also when this PC is slow
+#ifdef Q_OS_WIN
+    bool from_there = false;
+    bool theirs() { return std::exchange(from_there, false); }
+    bool nativeEvent(const QByteArray &, void *m, qintptr *) override
+    {
+        if (const UINT k = static_cast<MSG *>(m)->message; k == WM_LBUTTONDOWN || k == WM_LBUTTONUP) from_there = GetMessageExtraInfo() == LPARAM(control::Theirs);
+        return false;
+    }
+#else
+    static bool theirs() { return control::Puppet::their_click(); }
+#endif
+    void mousePressEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && !small && windowHandle()) windowHandle()->startSystemMove(); }
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(QPen(look::faint, 1)), g.setBrush(look::card), g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 12, 12);
-        g.setPen(Qt::NoPen), g.setBrush(QColor(0xff, 0x6b, 0x6b)), g.drawEllipse(QPointF(17, height() / 2.), 4.5, 4.5);
+        const double y = small ? -14 : .5; // folded it hangs from the edge
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(QPen(look::faint, 1)), g.setBrush(look::card), g.drawRoundedRect(QRectF(.5, y, width() - 1, height() - y - .5), small ? 9 : 12, small ? 9 : 12);
+        if (!small) g.setPen(Qt::NoPen), g.setBrush(QColor(0xff, 0x6b, 0x6b)), g.drawEllipse(QPointF(17, height() / 2.), 4.5, 4.5);
+    }
+private:
+    bool small = false, admin_ = false;
+    QPoint was;
+    QRect area() const { return (screen() ? screen() : QGuiApplication::primaryScreen())->availableGeometry(); }
+    void fill()
+    {
+        const bool ask = sure.isActive();
+        text->setText(ask ? T("End the access?", "Encerrar o acesso?") : (admin_ ? T("%1 is using this PC as administrator", "%1 está usando este PC como administrador") : T("%1 is using this PC", "%1 está usando este PC")).arg(text->fontMetrics().elidedText(who, Qt::ElideRight, 170)));
+        text->setVisible(!small), keys->setVisible(!small && !ask), halt->setVisible(!small), no->setVisible(!small && ask), fold->setVisible(!small && !ask), dot->setVisible(small);
+        small ? layout()->setContentsMargins(0, 0, 0, 0) : layout()->setContentsMargins(30, 6, 7, 6);
+        layout()->activate(), adjustSize(), update();
     }
 };
 
@@ -431,11 +554,14 @@ public:
         many = int(l.size()), tab->screens(l, shows);
         may = now, allow(), dress();
         if (!(now & control::Mouse)) game(false);
-        if (first) quality(wants_height(), wants_speed(), wants_share()), say(!now ? T("You can only watch", "Você só pode assistir") : T("%1 gives your mouse and keyboard back", "%1 devolve o seu mouse e teclado").arg("Ctrl+Alt+Shift+Z"), 6000);
-        else if (facts["barred"].toBool() && now & (control::Mouse | control::Keys) && !std::exchange(barred, true)) say(T("That window belongs to the administrator: only somebody at that PC can use it", "Essa janela é de administrador: só quem está nesse PC consegue mexer nela"), 5000);
+        const bool with = facts["admin"].toBool(), had = std::exchange(admin, with), knows = facts.contains("bars"); // since 0.27.0
+        const int stops = std::exchange(bars, knows ? facts["bars"].toInt() : facts["barred"].toBool() ? int(Capture::Above) : int(Capture::Open));
+        const QString back = T("%1 gives your mouse and keyboard back", "%1 devolve o seu mouse e teclado").arg("Ctrl+Alt+Shift+Z");
+        if (first) quality(wants_height(), wants_speed(), wants_share()), say(!now ? T("You can only watch", "Você só pode assistir") : with ? T("You are administrator on that PC.", "Você está como administrador nesse PC.") + " " + back : back, 6000);
+        else if (bars == Capture::Above && bars != stops && now & (control::Mouse | control::Keys)) say(T("That window belongs to the administrator: only somebody at that PC can use it", "Essa janela é de administrador: só quem está nesse PC consegue mexer nela") + (knows ? T(", or you with administrator access", ", ou você com acesso de administrador") : QString()), 6000);
+        else if (with != had) say(with ? T("You are administrator on that PC now", "Agora você está como administrador nesse PC") : T("You are not administrator on that PC any more", "Você não está mais como administrador nesse PC"), 5000);
         else if (now != was) say(!now ? T("You can only watch now", "Agora você só pode assistir") : T("You can use now: ", "Agora você pode usar: ") + names_of(now));
-        if (!facts["barred"].toBool()) barred = false;
-        if (const bool q = facts["asks"].toBool(); q != asks) asks = q, tip->hide(), still_asks();
+        if (const bool q = facts["asks"].toBool(); q != asks || (bars != stops && qMax(bars, stops) >= Capture::Asks)) asks = q, tip->hide(), still_asks();
         if (const bool q = facts["wait"].toBool(); waits.exchange(q) != q) { // that person does something, or not any more
             if (std::exchange(told_wait, false)) tip->hide(), still_asks();
             hidden.invalidate(), dress(), drawn = draws(), update();
@@ -448,7 +574,13 @@ public:
         if (!waits || ended || std::exchange(told_wait, true)) return;
         say(T("%1 is using that PC now. You go on 3 seconds after they stop.", "%1 está mexendo nesse PC agora. Você continua 3 segundos depois que parar.").arg(who), 600000);
     }
-    void still_asks() { if (asks && !ended) say(T("The desktop of that PC asks for the permission again. Somebody there has to answer.", "O ambiente desse PC está pedindo a permissão de novo. Alguém lá precisa responder."), 600000); }
+    void still_asks() // the picture stands still for as long as this takes
+    {
+        if (ended) return;
+        if (asks) say(T("The desktop of that PC asks for the permission again. Somebody there has to answer.", "O ambiente desse PC está pedindo a permissão de novo. Alguém lá precisa responder."), 600000);
+        else if (bars == Capture::Asks) say(T("Windows is asking something on that PC. Only somebody there can answer", "O Windows está perguntando algo nesse PC. Só responde quem está lá") + (admin ? QString() : T(", or you with administrator access", ", ou você com acesso de administrador")) + ".", 600000);
+        else if (bars == Capture::Locked) say(T("That PC is locked. Only somebody there can unlock it.", "Esse PC está bloqueado. Só quem está lá pode desbloquear."), 600000);
+    }
     static QString names_of(int bits)
     {
         QStringList l;
@@ -655,7 +787,8 @@ private:
     control::PadState pads_now[control::PadsMost];
     unsigned buttons = 0;
     std::atomic<bool> game_{false};
-    bool locked = false, by_itself = false, by_hand = false, others = false, drawn = false, barred = false, asks = false, told_wait = false, out = false; // out: the mouse is beside the picture
+    bool locked = false, by_itself = false, by_hand = false, others = false, drawn = false, asks = false, admin = false, told_wait = false, out = false; // out: the mouse is beside the picture
+    int bars = Capture::Open;       // what stops me there
     Qt::KeyboardModifiers seen;     // of Ctrl, Shift, Alt and the key of the system, those that the desktop here confirmed
     QTimer held;                    // looks at them while one is held
     QPointF sent{.5, .5}, rest_;    // where I put the mouse there; what is left of a movement, with that lock
@@ -778,6 +911,8 @@ public:
     Switch *always = new Switch;
     Abilities *may = new Abilities;
     PadHelp *help = new PadHelp;
+    Switch *admin = new Switch;
+    QWidget *also = new QWidget;    // with that switch
     QLabel *said = label("", look::soft, .93), *there = label("", look::soft, .95);
     QPushButton *go = button("", false, true);
     TrustPage(Chats *chats, const QString &who) : c(chats), id(who)
@@ -791,12 +926,22 @@ public:
         const QString title = T("Let %1 in without asking", "Deixar %1 entrar sem pedir").arg(nm);
         l->setSpacing(2), l->addWidget(label(title, look::text, 1, true)), l->addWidget(label(T("To use this PC at any time, while it is on with you signed in and the screen unlocked.", "Para usar este PC a qualquer hora, com ele ligado, a sua sessão aberta e a tela desbloqueada."), look::soft, .93));
         h->setSpacing(14), h->addLayout(l, 1), h->addWidget(always, 0, Qt::AlignVCenter), always->setAccessibleName(title);
-        a->in->addLayout(h), a->in->addWidget(may), a->in->addWidget(help), a->in->addWidget(said), may->hide(), help->hide(), said->hide();
+        auto *w = new QHBoxLayout(also);
+        auto *x = new QVBoxLayout;
+        const QString as = T("Also as administrator", "Também como administrador");
+        x->setSpacing(2), x->addWidget(label(as, look::text, 1, true)), x->addWidget(label(T("Answers when Windows asks for permission, and uses programs of the administrator. Windows asks you first, about elod.exe.", "Responde quando o Windows pede permissão e usa programas de administrador. Antes o Windows pergunta a você, sobre o elod.exe."), look::soft, .93));
+        w->setContentsMargins(0, 4, 0, 0), w->setSpacing(14), w->addLayout(x, 1), w->addWidget(admin, 0, Qt::AlignVCenter), admin->setAccessibleName(as);
+        a->in->addLayout(h), a->in->addWidget(may), a->in->addWidget(help), a->in->addWidget(also), a->in->addWidget(said), may->hide(), help->hide(), also->hide(), said->hide();
         b->in->addWidget(label(T("The PC of %1", "O PC de %1").arg(nm), look::text, 1, true));
         k->setSpacing(10), k->addWidget(there, 1), k->addWidget(go, 0, Qt::AlignVCenter), b->in->addLayout(k);
         connect(always, &QAbstractButton::clicked, this, [this] { if (always->isChecked()) trust(0); else ask(); });
         may->news = [this] { trust(may->bits()); }, help->changed = [this] { fit(); };
-        connect(go, &QPushButton::clicked, this, [this] { c->show(id), c->ask_control(id), window()->close(); });
+        connect(admin, &QAbstractButton::clicked, this, [this] {
+            if (admin->isChecked()) return say({}), c->deny_admin(id, {}); // the service says when it is so
+            admin->setEnabled(false), say(T("Answer Windows…", "Responda ao Windows…"));
+            c->allow_admin(this, id, {}, [this](bool ok) { admin->setEnabled(true), say(ok ? QString() : T("Windows did not get your yes, so it stays off.", "O Windows não recebeu o seu sim, então fica desligado."), !ok); });
+        });
+        connect(go, &QPushButton::clicked, this, [this] { c->ask_control(id, go, [this] { c->show(id), window()->close(); }); });
         connect(c->s, &Service::changed, this, &TrustPage::fill);
         fill();
     }
@@ -831,12 +976,13 @@ public:
         const QJsonObject f = friend_of(c->s, id);
         const int bits = f["trust"].toInt();
         const bool up = f["up"].toBool(), can = f["remote"].toBool(), lets = f["lets"].toBool(), was = !may->isHidden();
-        always->set(bits), may->setVisible(bits);
+        const bool more = bits && remote::has_admin, had = !also->isHidden();
+        always->set(bits), may->setVisible(bits), also->setVisible(more), admin->set(f["trust_admin"].toBool());
         if (bits) may->set(bits);
         if (!bits && !said->isHidden()) said->hide();
         const bool helps = help->fill(bits & control::Pad);
         there->setText(!up ? T("Offline now", "Offline agora") : !can ? problem("no_remote") : lets ? T("You come in without asking.", "Você entra sem pedir.") : T("Each time is asked for and accepted there.", "Cada vez é pedida e aceita lá."));
         go->setText(lets ? T("Use this PC", "Usar este PC") : T("Ask for access", "Pedir acesso")), go->setVisible(up && can), go->setEnabled(!c->asked(id));
-        if (helps || was == may->isHidden()) fit();
+        if (helps || was == may->isHidden() || more != had) fit();
     }
 };

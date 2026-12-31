@@ -929,11 +929,12 @@ public:
 #ifdef Q_OS_WIN
     const Capture::Target *chosen() const { int at = list->currentRow(); return at >= 0 && !list->selectedItems().isEmpty() ? &all[size_t(at)] : nullptr; }
 #endif
-    void showEvent(QShowEvent *) override
+    void showEvent(QShowEvent *e) override
     {
 #ifndef Q_OS_WIN
         fit_to(this);
 #endif
+        QDialog::showEvent(e);
     }
     int asked() // what is chosen here, into want
     {

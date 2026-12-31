@@ -30,9 +30,11 @@ void chat_random(void *p, size_t n) { for (uint8_t *b = p; n--;) *b++ = (uint8_t
 int64_t chat_mono(void) { return t; }
 int64_t chat_clock(void) { return t; }
 void chat_changed(void) {}
-static int trust, people = 1;
+static int trust, people = 1, keeps = -1, over;
 int chat_trust(const uint8_t id[4]) { return id[0] == 1 ? trust : 0; }
 int chat_people(void) { return people; }
+int chat_keeps(const uint8_t id[4]) { return id[0] == 1 ? keeps : 0; }
+void chat_admin_over(const uint8_t key[8]) { (void)key, over++; }
 /* a request to use this PC, by hand: who waits, who comes in, and when it is too late */
 static void one(uint8_t who, char type, const uint8_t key[8], const void *d, int n)
 {
@@ -80,7 +82,29 @@ static void by_hand(void)
     strcpy(arg, "0800000000000000"), chat_command(0, "control", (uint8_t[4]){2}, "Ana", arg);
     no[8] = 'n', one(2, 'X', 0, no, 9);
     expect("nobody at the other side", !!strstr(said, "\"state\":\"lost\""));
-    for (uint8_t i = 0; i < 3; i++) chat_forget((uint8_t[4]){i});
+    /* also as administrator: on Windows, and with a yes of its own */
+    static const uint8_t a[5][8] = {{0x11}, {0x12}, {0x13}, {0x14}, {0x15}}, me[4] = {1};
+    trust = 5, keeps = -1, one(1, 'R', a[0], "\1", 1);
+    expect("on Linux there is nothing to ask for", strstr(said, "\"remote\":\"5\"") && !strstr(said, "wish") && !strstr(said, "admin"));
+    keeps = 0, one(1, 'R', a[1], "", 1);
+    expect("without a question only what was allowed", strstr(said, "\"remote\":\"5\"") && !strstr(said, "admin"));
+    *told = 0, t += 2000, one(1, 'R', a[2], "\1", 1);
+    expect("for more the person is asked", strstr(said, "\"remote\":\"0\"") && strstr(said, "\"wish\":true") && !strstr(said, "admin") && !strncmp(told, "remote ", 7));
+    over = 0;
+    expect("not this one", !strcmp(chat_admin(me, a[4], 1), "gone") && !strcmp(chat_admin((uint8_t[4]){2}, a[2], 1), "gone"));
+    expect("a yes for that", !chat_admin(me, a[2], 1) && strstr(said, "\"admin\":true") && !chat_admin_now(3, me, a[2]));
+    strcpy(arg, "1300000000000000 7001 abababababababababababababababab");
+    expect("now, and only for the window that lets the friend in", !chat_command(3, "take", me, "Ana", arg) && chat_admin_now(3, me, a[2]) && !chat_admin_now(4, me, a[2]) && !over);
+    expect("not any more", !chat_admin(me, a[2], 0) && !strstr(said, "admin") && over == 1 && !chat_admin_now(3, me, a[2]) && chat_controlled());
+    chat_admin(me, a[2], 1), chat_let_go();
+    expect("and it ends with the use", over == 2 && !chat_admin_now(3, me, a[2]) && !strcmp(chat_admin(me, a[2], 1), "gone"));
+    keeps = 1, one(1, 'R', a[3], "\1", 1);
+    expect("allowed for good", strstr(said, "\"remote\":\"5\"") && strstr(said, "\"admin\":true"));
+    strcpy(arg, "1500000000000000 2"), e = chat_command(0, "control", (uint8_t[4]){3}, "Ana", arg);
+    expect("nonsense", e && !strcmp(e, "command"));
+    strcpy(arg, "1500000000000000 1");
+    expect("asked by me", !chat_command(0, "control", (uint8_t[4]){3}, "Ana", arg) && strstr(said, "\"wish\":true") && last_n == 11 && last[9] == 'R' && last[10] == 1);
+    for (uint8_t i = 0; i < 4; i++) chat_forget((uint8_t[4]){i});
 }
 int main(int argc, char **argv)
 {
@@ -116,7 +140,13 @@ int main(int argc, char **argv)
         default: *arg = 0;
         }
         chat_command(rand() % 8, what[rand() % 9], id, "Zé", arg);
-        if (!(rand() % 50)) trust = rand() % 9, people = rand() % 5 > 0;
+        if (!(rand() % 50)) trust = rand() % 9, people = rand() % 5 > 0, keeps = rand() % 3 - 1;
+        if (!(rand() % 3)) { /* the numbers of these are all alike, see above */
+            uint8_t one_[8];
+            memset(one_, rand() % 40, 8);
+            if (rand() % 2) chat_admin(id, one_, rand() % 2);
+            if (chat_admin_now(rand() % 8, id, one_) && !chat_controlled()) bad++;
+        }
         if (!(rand() % 200)) chat_let_go();
         if (chat_controlled() > 1) bad++;
         if (!(rand() % 9)) chat_tick(t);
