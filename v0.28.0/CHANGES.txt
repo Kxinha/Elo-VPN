@@ -1,0 +1,6 @@
+This update is required, for you and for your friends. From now on two PCs only connect when both have the same official version. Until a friend updates, you see each other as offline. Networks, friends, addresses and allowed ports stay as they are.
+When a new version comes out, Elo shows what changed, with a button to update and the link of the project, and nothing else until it is done. If friends are connected, your network stays open for 15 more minutes, so that nobody falls out in the middle of a game.
+Copies of Elo that somebody changed no longer connect to the official one. A friend is also a program on your network, and now you know that it is the one of the project. The list tells you when a friend has an old Elo, or one that was changed.
+Each PC now signs its name and its addresses. Before, a member with a changed Elo could give another friend a wrong name or address in your list.
+Fixed on Linux: a member with a changed Elo could send you packets with the address of another friend, or of a PC in your home. Now each packet counts only with the address of the friend who sent it.
+Invitations and codes of older versions no longer work, so send new ones. Whoever is already in a network does not need any.
