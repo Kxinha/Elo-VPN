@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #endif
 
-#define ELO_VERSION "0.25.3"
+#define ELO_VERSION "0.26.0"
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96
 #define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */
@@ -107,5 +107,6 @@ void file_clean(char *s, size_t max);              /* only a name, never a path 
 
 /* ---- helper.c: runs in a short lived child process ---- */
 void helper_run(int out, uint16_t port, const char *stun, const char *job);
+int owner_main(int argc, char **argv);             /* elod owner, see owner.c. Not on Windows */
 
 #endif

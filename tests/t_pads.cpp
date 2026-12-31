@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The controllers on Linux, from the one in the hand to the one that a game sees:
-// t_pads. The first are made with uinput and look like real ones, so this wants
-// somebody who may use /dev/uinput and /dev/input: root in a virtual machine.
+// t_pads [ELOD]. The first are made with uinput and look like real ones, so this
+// wants somebody who may use /dev/uinput and /dev/input: root in a virtual
+// machine. With ELOD also whoever sits there, who comes before the friend.
 #include "../src/hands_linux.cpp"
 #include <cinttypes>
+#include <csignal>
+#include <sys/wait.h>
 using namespace control;
 static int bad = 0;
 static void ok(const char *what, bool y, const std::string &more = "") { printf("%s pads: %s  %s\n", y ? "PASS" : "FAIL", what, more.c_str()), fflush(stdout), bad += !y; }
@@ -104,7 +107,81 @@ struct Game {
     bool sees(std::map<int, int> &m, int code, int v, int about = 0) { return until([&] { read_(); return m.count(code) && std::abs(m[code] - v) <= about; }, 1000); }
     ~Game() { if (fd >= 0) ::close(fd); }
 };
-int main()
+// A friend who uses the mouse all the time, and somebody at this PC: with the
+// small service of owner.c, and with a controller. What the window does is here in short.
+static void sits_here(const char *elod)
+{
+    struct Counts : Hands {
+        std::atomic<int> n{0};
+        void at(double, double) override { n++; }
+        void by(int, int) override { n++; }
+        void button(int, bool) override { n++; }
+        void wheel(int, int) override { n++; }
+        void key(int, bool, bool) override { n++; }
+    };
+    const std::string place = "/tmp/t_pads." + std::to_string(getpid());
+    setenv("ELO_OWNER", place.c_str(), 1);
+    auto start = [&] { const pid_t p = fork(); if (!p) execl(elod, elod, "owner", "--sock", place.c_str(), static_cast<char *>(nullptr)), _exit(127); return p; };
+    ok("without the small service nobody is noticed", !Owner::possible());
+    pid_t service = start();
+    ok("and with it somebody may be", until([] { return Owner::possible(); }));
+    Puppet p;
+    auto h = std::make_shared<Counts>();
+    std::atomic<int> alarms{0};
+    p.use(h), p.allow(All);
+    std::unique_ptr<Owner> owner(Owner::make([&](bool alarm) { alarm ? void(alarms++) : void(p.here()); }));
+    std::unique_ptr<PadsIn> own(PadsIn::make([&](int n, const PadState &s) { p.here(n, s); }));
+    auto send = [&](std::vector<uint8_t> b) { p.feed(b.data(), b.size(), [](char) {}); };
+    auto counts = [&] { const int was = h->n; send({'m', 1, 2, 3, 4}); return h->n > was; };
+    ok("it looks at the mouse and the keyboard here", until([&] { return owner->sees(); }) && counts());
+
+    int fd = ::open("/dev/uinput", O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    for (int e : {EV_KEY, EV_REL}) ioctl(fd, UI_SET_EVBIT, e);
+    for (int k : {int(BTN_LEFT), KEY_Q, KEY_SPACE, KEY_F3, KEY_LEFTCTRL}) ioctl(fd, UI_SET_KEYBIT, k);
+    for (int r : {REL_X, REL_Y}) ioctl(fd, UI_SET_RELBIT, r);
+    uinput_setup u{};
+    u.id.bustype = BUS_USB, u.id.vendor = 0x1d57, strcpy(u.name, "a mouse with keys"), ioctl(fd, UI_DEV_SETUP, &u);
+    ok("a mouse and a keyboard", fd >= 0 && !ioctl(fd, UI_DEV_CREATE));
+    auto put = [&](int type, int code, int v) { input_event e{}; e.type = uint16_t(type), e.code = uint16_t(code), e.value = v; if (::write(fd, &e, sizeof e) < 0) perror("write"); e.type = EV_SYN, e.code = 0, e.value = 0; if (::write(fd, &e, sizeof e) < 0) perror("write"); };
+    usleep(2500000);
+    ok("nobody did anything: the friend goes on", !p.waits() && counts());
+    int64_t t = ms_now();
+    put(EV_REL, REL_X, 30);
+    const bool stopped = until([&] { return p.waits() > 0; }, 1000);
+    const int64_t took = ms_now() - t;
+    ok("the mouse here moves: the friend waits", stopped && took < 60 && !counts(), std::to_string(took) + " ms later");
+    usleep(2000000), put(EV_KEY, KEY_Q, 1), put(EV_KEY, KEY_Q, 0), t = ms_now(), usleep(2000000);
+    ok("and a key makes it longer", !counts());
+    const bool on = until([&] { return !p.waits(); }, 3000);
+    ok("three seconds after the last of it the friend goes on", on && ms_now() - t > 2950 && ms_now() - t < 3400 && counts(), std::to_string(ms_now() - t) + " ms");
+
+    auto pad = [&](uint8_t a, uint8_t x) { send({'g', 0, 1, a, 0, 0, 0, x, 0, 0, 0, 0, 0, 0, 0}); };
+    pad(0, 0), usleep(2300000), pad(0x10, 0x70), usleep(150000), pad(0, 0), usleep(300000);
+    ok("the controller of the friend is not somebody here", !Game::all().empty() && !p.waits());
+    {
+        Fake mine(kinds[0]);
+        until([&] { return false; }, 2300);
+        ok("a controller here that nobody holds is nobody", !p.waits() && counts());
+        mine.put(EV_ABS, ABS_X, 30000);
+        const bool waits = until([&] { return p.waits() > 0; }, 500);
+        usleep(3600000);
+        const bool still = p.waits() && !counts();
+        pad(0x10, 0), usleep(100000);
+        Game g;
+        ok("its stick is held: the friend waits all that time", waits && still);
+        ok("but may play with the own controller", g.open() && ioctl(g.fd, EVIOCGKEY(0), nullptr) >= 0 && [&] { unsigned long k[KEY_CNT / (8 * sizeof(long)) + 1] = {}; ioctl(g.fd, EVIOCGKEY(sizeof k), k); return k[BTN_SOUTH / (8 * sizeof(long))] >> (BTN_SOUTH % (8 * sizeof(long))) & 1; }());
+        mine.put(EV_ABS, ABS_X, 0), t = ms_now();
+        ok("until it was back for three seconds", until([&] { return !p.waits(); }, 4000) && ms_now() - t > 2950 && ms_now() - t < 3400, std::to_string(ms_now() - t) + " ms");
+    }
+    put(EV_KEY, KEY_LEFTCTRL, 1), put(EV_KEY, KEY_F3, 1), put(EV_KEY, KEY_F3, 0), put(EV_KEY, KEY_LEFTCTRL, 0);
+    ok("Ctrl and F3", until([&] { return alarms == 1; }, 500));
+    kill(service, SIGKILL), waitpid(service, nullptr, 0);
+    ok("the small service is gone, and that is known", until([&] { return !owner->sees(); }, 1000));
+    service = start();
+    ok("and called again when it is back", until([&] { return owner->sees(); }, 5000));
+    own.reset(), owner.reset(), kill(service, SIGKILL), waitpid(service, nullptr, 0), unlink(place.c_str()), ioctl(fd, UI_DEV_DESTROY), ::close(fd);
+}
+int main(int argc, char **argv)
 {
     ok("this PC can have the controllers of a friend", PadsOut::possible());
     if (bad) return 1;
@@ -171,5 +248,6 @@ int main()
     { std::lock_guard<std::mutex> g(m); made = std::move(in); }
     made.reset(), out.reset();
     ok("nothing stays plugged in afterwards", until([] { return Game::all().empty(); }, 1000));
+    if (argc > 1) sits_here(argv[1]);
     return bad;
 }

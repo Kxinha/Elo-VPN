@@ -149,6 +149,7 @@ static void notify_chat(char *l, char kind)
     if (kind == 's') lstrcpyW(w, T(L"Wants to show you their screen. Click to watch.", L"Quer mostrar a tela para você. Clique para assistir."));
     else if (kind == 'r') lstrcpyW(w, T(L"Wants to use this PC. Click to answer.", L"Quer usar este PC. Clique para responder."));
     else if (kind == 'v') lstrcpyW(w, T(L"Is using this PC now, as you allowed.", L"Está usando este PC agora, como você permitiu."));
+    else if (kind == 'o') lstrcpyW(w, *p[2] == '1' ? T(L"Is out of this PC, and has to ask the next time.", L"Saiu deste PC e, da próxima vez, precisa pedir.") : T(L"Is out of this PC.", L"Saiu deste PC."));
     else if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
     notify(p[1], w, l, 1);
     HANDLE h = play(L"message");
@@ -226,6 +227,8 @@ static void line(char *l)
         notify_chat(l + 7, 's');
     } else if (!strncmp(l, "remote ", 7)) {
         notify_chat(l + 7, 'r');
+    } else if (!strncmp(l, "out ", 4)) {
+        notify_chat(l + 4, 'o');
     } else if (!strncmp(l, "serve ", 6)) {
         notify_chat(l + 6, 'v'), start_window(L"--serve"); /* no question for the person: a window that nobody sees lets the friend in */
     }
@@ -315,7 +318,7 @@ static void menu(int x, int y)
     HMENU m = CreatePopupMenu();
     int on = svc != INVALID_HANDLE_VALUE;
     AppendMenuW(m, MF_STRING | MF_GRAYED, ID_STATE, state_text());
-    if (busy & 4) AppendMenuW(m, MF_STRING, ID_STOP, T(L"End the Remote Access", L"Encerrar o acesso remoto"));
+    if (busy & 4) AppendMenuW(m, MF_STRING, ID_STOP, T(L"End the Remote Access\tCtrl+F3", L"Encerrar o acesso remoto\tCtrl+F3"));
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_OPEN, T(L"Open Elo", L"Abrir o Elo"));
     AppendMenuW(m, MF_STRING | (on ? 0 : MF_GRAYED), ID_ON, net_on ? T(L"Disconnect", L"Desconectar") : T(L"Connect", L"Conectar"));

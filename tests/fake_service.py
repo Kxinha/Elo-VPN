@@ -45,7 +45,7 @@ if kind == 'full':
     if kind2 == 'code': S['nets'][0]['asks'] = []
     photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
 if docs:
-    S['version'] = '0.25.3'
+    S['version'] = '0.26.0'
     for p in S['peers']: p['ver'] = S['version'] if p['up'] else ''
     CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
             M(5, False, 'done', file='modpack.zip', size=48_200_000, path='/home/alice/Downloads/modpack.zip'),

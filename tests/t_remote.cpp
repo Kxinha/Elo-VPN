@@ -101,6 +101,17 @@ struct FakePadsIn : control::PadsIn {
     void shake(int n, uint8_t strong, uint8_t weak) override { shook = n << 16 | strong << 8 | weak; }
 };
 control::PadsIn *control::PadsIn::make(News f) { auto *p = FakePadsIn::now = new FakePadsIn; p->news = std::move(f); return p; }
+// whoever sits at the PC of Ana, from a thread of its own as the real one
+struct FakeOwner : control::Owner {
+    Did did;
+    static inline FakeOwner *now;
+    static inline bool blind = false;
+    ~FakeOwner() override { now = nullptr; }
+    bool sees() const override { return !blind; }
+    static void does(bool alarm) { std::thread([alarm] { if (now) now->did(alarm); }).join(); }
+};
+control::Owner *control::Owner::make(Did f) { auto *o = FakeOwner::now = new FakeOwner; o->did = std::move(f); return o; }
+bool control::Owner::possible() { return true; }
 struct FakeGrip : control::Grip {
     static inline FakeGrip *now;
     static inline bool holds = false, locked = false;
@@ -271,7 +282,7 @@ int main(int argc, char **argv)
 #endif
     if (argc > 3) { // t_view FOLDER dialog go: what "Accept" brings, and what makes controllers possible here
         diary = argv[1];
-        ControlDialog d(nullptr, "Ana", control::All, true, false);
+        ControlDialog d(nullptr, "Ana", control::All, true, true, false);
         QString was;
         d.show(), QTest::qWait(700), d.grab().save(diary + "/accept.png"), printf("INFO %d x %d, possible %d\n", d.width(), d.height(), control::PadsOut::possible());
         if (!strcmp(argv[3], "go")) {
@@ -339,13 +350,14 @@ int main(int argc, char **argv)
         OK("the yes brings the three choices", d && d->may->isVisible() && d->may->each[2]->text() == "Controller" && !d->help->isVisible());
         if (!d) return 1;
         OK("mouse and keyboard at first", d->may->bits() == (control::Mouse | control::Keys));
+        OK("whoever sits here comes first, and there is a key to end it", d->first->isVisible() && d->first->isChecked() && shown("You come first") && shown("When you use this PC, ") && shown("%1 will see") == false && [&] { for (auto *l : d->findChildren<QLabel *>()) if (l->isVisible() && l->text().contains("Ctrl+F3 throws")) return true; return false; }());
         shot(d, "choose"), d->may->each[2]->click();
         OK("all three can be marked", d->may->bits() == control::All);
         int up = 0; // the icon or a notice calls the chat: its question comes to the front with it
         QObject::connect(d->windowHandle(), &QWindow::visibleChanged, d, [&](bool on) { up += on; });
         d->activateWindow(), QTest::qWait(50), c.show(id), QTest::qWait(100);
         OK("the question stays when the chat is called again", up == 1 && d->isVisible() && QApplication::activeModalWidget() == d && d->may->bits() == control::All, QString("shown %1 times").arg(up));
-        d->yes->click();
+        FakeOwner::blind = true, d->yes->click();
         OK("it begins", until([&] { return is("going") && c.serving && c.serving->from; }) && desk && desk->asked.away && c.serving->can == control::All);
         OK("the chat says who uses this PC, with a way to end it", until([&] { return k->used->isVisible() && k->used_text->text().contains("Using this PC"); }), k->used_text->text());
         OK("and so do the main window and the sign over everything", w.findChild<QPushButton *>("sharing")->isVisible() && c.serving->sign && c.serving->sign->isVisible());
@@ -357,6 +369,29 @@ int main(int argc, char **argv)
         if (desk) desk->pointer([](Capture::Pointer &p) { p.seen = false; });
         said("mostra", 30000);
         if (desk) desk->pointer([](Capture::Pointer &p) { p.seen = true; });
+        // Ana does something at her own PC
+        said("mexe", 30000), FakeOwner::does(false);
+        OK("whoever sits here is first", c.serving && c.serving->job->puppet->waits() > 2500 && until([&] { return c.serving->waits; }, 1000));
+        said("e agora", 30000);
+        control::PadState hand;
+        hand.on = true, FakePadsIn::now ? FakePadsIn::now->news(0, hand) : void(), QTest::qWait(100);
+        const bool table = c.serving && !c.serving->waits;
+        hand.lx = 30000, FakePadsIn::now ? FakePadsIn::now->news(0, hand) : void();
+        OK("a controller here counts when somebody plays with it", table && until([&] { return c.serving && c.serving->waits; }, 1000));
+        QTest::qWait(3500);
+        const bool all_the_time = c.serving && c.serving->waits;
+        hand.lx = 0, FakePadsIn::now ? FakePadsIn::now->news(0, hand) : void();
+        OK("as long as that is", all_the_time && until([&] { return c.serving && !c.serving->waits; }, 5000));
+        k->used->findChild<QPushButton *>("tune")->click(), d = dialog(k);
+        if (d) d->first->click(), d->yes->click();
+        FakeOwner::does(false), QTest::qWait(150);
+        OK("turned off: both at once", d && c.serving && !c.serving->first && !c.serving->waits && !c.serving->job->puppet->waits() && !remote::first() && !FakePadsIn::now && is("going"));
+        k->used->findChild<QPushButton *>("tune")->click(), d = dialog(k);
+        if (d) d->first->click(), d->yes->click();
+        OK("and on again", c.serving && c.serving->first && remote::first() && FakePadsIn::now);
+        OK("a PC that does not let the mouse and the keyboard be noticed: it says so", until([&] { return k->toast->text().startsWith("Elo cannot notice"); }, 9000), k->toast->text());
+        FakeOwner::blind = false;
+        say("segue");
         // fewer things, at once
         said("menos", 30000);
         k->used->findChild<QPushButton *>("tune")->click(), d = dialog(k);
@@ -387,6 +422,13 @@ int main(int argc, char **argv)
         OK("the friend may come in from now on", until([&] { return peer()["trust"].toInt() == 3; }));
         OK("and does, without a question", until([&] { return count() > had && is("going") && c.serving && c.serving->can == 3; }, 20000) && item()->remote == "3" && !dynamic_cast<FileBubble *>(k->shown.value(item()->key))->yes->isVisible());
         OK("the friend leaves", until([&] { return !c.serving && !item()->open(); }, 20000) && until([&] { return !alive; }), item()->state);
+        say("volte");
+        OK("and comes in again", until([&] { return c.serving && c.serving->from && is("going"); }, 20000) && said("aqui"));
+        FakeOwner::does(true);
+        const bool deaf = c.serving && c.serving->job->stop && !c.serving->job->puppet->may(); // before the window did anything
+        OK("Ctrl and F3: out at once", deaf && until([&] { return !c.serving && !alive && !item()->open(); }, 2000), item()->state);
+        OK("and that friend has to ask the next time", until([&] { return !peer()["trust"].toInt(); }));
+        say("fora"), said("vi", 20000), w.s->send("trust " + id + " 3"), until([&] { return peer()["trust"].toInt() == 3; });
         // a desktop that only shows its screen
         only_shows = true, say("so ver");
         OK("both hear that it is only to watch", until([&] { return c.serving && c.serving->item->state == "going"; }, 20000) && k->toast->text().startsWith("This desktop does not let"), k->toast->text());
@@ -419,6 +461,20 @@ int main(int argc, char **argv)
         if (view() && qEnvironmentVariableIsSet("DRIVES")) { // a real PC, where something writes down what comes
             Wire &w = *view()->j->wire;
             auto at = [&](double x, double y) { w.say16('m', int(x * 65535), int(y * 65535)), QTest::qWait(150); };
+            if (qEnvironmentVariable("DRIVES") == "2") { // and where somebody sits, who comes first
+                auto waits = [&] { return view() && view()->facts["wait"].toBool(); };
+                at(.5, .5), w.key(17, 1), QTest::qWait(300), printf("INFO holds a key, until somebody there moves the mouse\n"), fflush(stdout);
+                OK("somebody uses that PC, and I wait", until(waits, 20000));
+                QElapsedTimer t;
+                t.start(), at(.7, .7), w.key(31, 1), QTest::qWait(60), w.key(31, 0);
+                OK("for three seconds", until([&] { return view() && !waits(); }, 8000) && t.elapsed() > 2300 && t.elapsed() < 4500, QString("%1 ms").arg(t.elapsed()));
+                at(.6, .6), w.key(32, 1), QTest::qWait(60), w.key(32, 0), QTest::qWait(200);
+                w.key(29, 1), w.key(61, 1), QTest::qWait(60), w.key(61, 0), w.key(29, 0), QTest::qWait(800);
+                OK("Ctrl and F3 of mine are only keys", view() && item()->open() && peer()["lets"].toBool());
+                printf("INFO goes on, until somebody there presses Ctrl and F3\n"), fflush(stdout);
+                OK("thrown out, and not by myself in again", until([&] { return !view() && !item()->open(); }, 20000) && until([&] { return !peer()["lets"].toBool(); }), item()->state);
+                return bad;
+            }
             for (auto p : {QPointF(.5, .5), QPointF(.1, .2), QPointF(1, 1), QPointF(0, 0), QPointF(.25, .75)}) at(p.x(), p.y());
             for (int b : {0, 1}) w.say('b', b, 1), QTest::qWait(60), w.say('b', b, 0), QTest::qWait(60);
             w.say16('w', 0, 120), QTest::qWait(100);
@@ -547,6 +603,24 @@ int main(int argc, char **argv)
     OK("exactly as far", until([&] { news(""); int x = 0, y = 0; for (const QString &n : notes) if (n.startsWith("by ")) x += n.split(' ')[1].toInt(), y += n.split(' ')[2].toInt(); return x == 11 && y == -4; }), notes.join(", "));
     say("mostra");
     OK("the pointer is back, and so is the mouse", until([&] { return !view()->playing() && !FakeGrip::locked; }, 20000) && view()->tab->isVisible());
+    // somebody at that PC does something
+    view()->setFocus(), until([&] { return view()->hasFocus(); }), forget(), key(17, Qt::Key_W, true), mouse(QEvent::MouseButtonPress, .5, .5, Qt::LeftButton), until([&] { return news("key 17 1") && news("button 0 1"); });
+    say("mexe");
+    OK("whoever sits there does something: what I hold is let go", until([&] { return news("key 17 0") && news("button 0 0"); }));
+    QElapsedTimer still;
+    still.start();
+    OK("it is seen that I do nothing now", until([&] { return view()->cursor().shape() == Qt::ForbiddenCursor; }, 2000) && !view()->tip->text().contains("is using that PC now"), QString("cursor %1").arg(view()->cursor().shape()));
+    forget(), key(17, Qt::Key_W, false), mouse(QEvent::MouseButtonRelease, .5, .5, Qt::LeftButton), mouse(QEvent::MouseMove, .3, .3), key(30, Qt::Key_A, true), key(30, Qt::Key_A, false), QTest::qWait(300), news("");
+    OK("and none of it counts there", notes.isEmpty(), notes.join(", "));
+    OK("a key that does nothing says why", view()->tip->isVisible() && view()->tip->text().contains("is using that PC now"), view()->tip->text());
+    shot(k, "remote-wait");
+    { control::PadState q; q.on = true, q.buttons = control::PadState::B, FakePadsIn::now->news(0, q); }
+    OK("a controller goes on", until([&] { return news("pad 0 1 2000 0 0 0"); }, 1000), notes.join(", "));
+    OK("three seconds later it is mine again", until([&] { return view()->cursor().shape() != Qt::ForbiddenCursor; }, 5000) && still.elapsed() > 2300 && still.elapsed() < 3900 && !view()->tip->isVisible(), QString("%1 ms").arg(still.elapsed()));
+    forget(), mouse(QEvent::MouseMove, .3, .3), key(30, Qt::Key_A, true), key(30, Qt::Key_A, false);
+    OK("mouse and keys", until([&] { return news("at 0.300 0.300") && news("key 30 0"); }) && notes.contains("key 30 1"), notes.join(", "));
+    { control::PadState q; q.on = true, FakePadsIn::now->news(0, q); }
+    say("e agora"), said("segue", 30000);
     // a controller
     control::PadState p;
     p.on = true, forget(), FakePadsIn::now->news(0, p), p.buttons = control::PadState::A | control::PadState::Up, p.lx = -12345, p.lt = 200, FakePadsIn::now->news(0, p);
@@ -673,7 +747,12 @@ int main(int argc, char **argv)
     QTest::qWait(300), forget(), mouse(QEvent::MouseButtonPress, .5, .5, Qt::LeftButton), key(17, Qt::Key_W, true), until([&] { return news("key 17 1"); });
     three(16, Qt::Key_Q);
     OK("Q: out of it, and nothing stays pressed there", until([&] { return !view() && news("key 17 0") && news("button 0 0"); }) && until([&] { return !item()->open(); }), notes.join(", "));
-    OK("a desktop that only shows its screen", said("so ver", 20000));
+    said("volte", 20000), until([&] { return k->far_->isEnabled(); }), k->far_->click();
+    until([&] { return view() && age() >= 0 && view()->can() == 3; }, 20000), view() ? view()->setFocus() : void(), QTest::qWait(300), forget(), key(17, Qt::Key_W, true), until([&] { return news("key 17 1"); }), say("aqui");
+    OK("thrown out with the keys for it: nothing stays pressed, and it is over here", until([&] { return news("key 17 0") && !view(); }, 20000) && until([&] { return !item()->open(); }), notes.join(", "));
+    OK("I may not come in by myself any more", said("fora", 20000) && until([&] { return !peer()["lets"].toBool(); }));
+    say("vi");
+    OK("a desktop that only shows its screen", said("so ver", 20000) && until([&] { return peer()["lets"].toBool(); }));
     until([&] { return !view() && k->far_->isEnabled(); }), k->far_->click();
     OK("it says so", until([&] { return view() && !view()->facts.isEmpty(); }, 20000) && !view()->can() && view()->tip->text().startsWith("You can only watch"), view() ? view()->tip->text() : QString());
     if (view()) view()->close();

@@ -159,7 +159,7 @@ class WinHands : public control::Hands {
     static void mouse(DWORD what, LONG x, LONG y, DWORD data)
     {
         INPUT i{};
-        i.type = INPUT_MOUSE, i.mi.dwFlags = what, i.mi.dx = x, i.mi.dy = y, i.mi.mouseData = data;
+        i.type = INPUT_MOUSE, i.mi.dwFlags = what, i.mi.dx = x, i.mi.dy = y, i.mi.mouseData = data, i.mi.dwExtraInfo = control::Theirs;
         SendInput(1, &i, sizeof i);
     }
 public:
@@ -188,7 +188,7 @@ public:
     {
         INPUT i{};
         const int scan = control::scan_of(code);
-        i.type = INPUT_KEYBOARD, i.ki.dwFlags = on ? 0 : KEYEVENTF_KEYUP;
+        i.type = INPUT_KEYBOARD, i.ki.dwFlags = on ? 0 : KEYEVENTF_KEYUP, i.ki.dwExtraInfo = control::Theirs;
         // these two share a code, and only their names tell them apart
         if (code == control::PauseKey) i.ki.wVk = VK_PAUSE, i.ki.wScan = 0x45;
         else if (code == control::NumKey) i.ki.wVk = VK_NUMLOCK, i.ki.wScan = 0x45, i.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;

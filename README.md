@@ -55,7 +55,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/elo-vpn-0.25.3-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/elo-vpn-0.25.3-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.3).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/elo-vpn-0.26.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/elo-vpn-0.26.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.26.0).
 
 | System | Version installed |
 |---|---|
@@ -63,13 +63,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.25.3-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.26.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.25.3-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.26.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -81,11 +81,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.25.3 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.26.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.25.3) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.3).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.26.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.26.0).
 
 | Package | Tested on |
 |---|---|
@@ -248,7 +248,7 @@ Use the PC of a friend as if you were sitting at it, to fix something or to play
 3. That PC opens in the window of the chat, with its sound.
 
 <p align="center">
-  <img src="docs/images/remote-accept.png" width="330" alt="What may Bob use? Mouse, keyboard and controller, all three marked, and a switch for the sound of this PC">
+  <img src="docs/images/remote-accept.png" width="330" alt="What may Bob use? Mouse, keyboard and controller, all three marked, and two switches: You come first, and Sound of this PC">
   &nbsp;&nbsp;
   <img src="docs/images/remote-trust.png" width="355" alt="Tab Remote access in the properties of a friend, with the switch Let Bob in without asking and the mouse and the keyboard marked">
 </p>
@@ -257,7 +257,13 @@ Use the PC of a friend as if you were sitting at it, to fix something or to play
 
 **While a friend uses your PC**, the icon near the clock and the chat say so. On Windows and X11 a sign stays over everything. **Change** gives or takes the mouse, the keyboard and the controller without stopping, **Stop** ends it, and so does **End the remote access** in the menu of the icon.
 
-| Keys | What they do |
+**You come first.** When you touch your mouse, your keyboard or a controller, your friend lets go of everything and waits. Their mouse and keyboard work again after you were still for 3 seconds. A controller of your friend does not wait, so that two people can play together. To use the mouse and the keyboard both at once, turn off **You come first** in **Change**.
+
+**`Ctrl+F3` throws your friend out**, at once and from any window. Press it at your own PC. A friend who comes in without asking also has to ask the next time. On some notebooks it is `Ctrl+Fn+F3`. On KDE Plasma the same keys also go to your desktop 3, if you have that many.
+
+These two need Elo 0.26.0, and only on the PC that is used.
+
+| Keys, while you use the PC of a friend | What they do |
 |---|---|
 | All of them | Go to the PC of your friend, also `Alt+Tab` and the system key |
 | `Ctrl+Alt+Shift+Z` | Give the mouse and the keyboard back to you. A click on the picture goes in again |
@@ -515,7 +521,9 @@ The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or
 
 Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
 
-[Remote access](#remote-access) starts only with your **Accept**, or for a friend that you let in without asking. Your PC decides what counts: a key from somebody who may only use the mouse is thrown away there, whatever the other side says. The power and sleep keys never pass. The permission is tied to the key of that friend, not to the name, and goes away when you leave the last network you have together. One friend at a time can use your PC.
+[Remote access](#remote-access) starts only with your **Accept**, or for a friend that you let in without asking. Your PC decides what counts: a key from somebody who may only use the mouse is thrown away there, whatever the other side says. The power and sleep keys never pass. Whoever sits at your PC [comes first](#remote-access), and `Ctrl+F3` throws the friend out. The permission is tied to the key of that friend, not to the name, and goes away when you leave the last network you have together. One friend at a time can use your PC.
+
+On Linux, Wayland does not tell Elo that you touched your mouse or your keyboard. So a small service does, `elo-owner`, and only while a friend uses your PC. It runs as a user of its own, reads only the mouse and the keyboard, and has no network and no files. All that it tells the window is that something was touched, never which key.
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
@@ -539,7 +547,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.26.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -590,6 +598,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod relay_max 10` | Lend at most 10 Mbit/s, or `0` for no limit |
 | `elod trust ID 3` | Let a friend [use this PC](#remote-access) without asking. Add 1 for the mouse, 2 for the keyboard and 4 for the controller. `0` turns it off |
 | `elod let_go` | End the remote access now |
+| `elod out ID` | The same as `Ctrl+F3`: end it, and that friend has to ask the next time |
 | `elod --help` | All the others |
 
 ## Build and test
@@ -639,6 +648,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `tests/t_hands.cpp`, `tests/t_pads.cpp`, `tests/t_pads_win.cpp` | The mouse, the keyboard and the controllers of a real desktop, moved the way a friend does it |
+| `tests/t_owner.c` | Whoever sits at a Linux PC, noticed with made up mice and keyboards. In a virtual machine, as root |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
@@ -662,7 +672,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.25.3-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.26.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

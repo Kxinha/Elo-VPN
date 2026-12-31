@@ -9,7 +9,7 @@ mkdir -p "$w/bin" "$w/www" "$w/home"
 openssl genpkey -algorithm ed25519 -out "$w/key"
 pub=$(openssl pkey -in "$w/key" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
 make -s build/elod >/dev/null
-cc -D_GNU_SOURCE -O1 -std=gnu11 -w "-DELO_UPDATE_KEY=\"$pub\"" -o "$w/bin/elod" src/elod.c src/chat.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+cc -D_GNU_SOURCE -O1 -std=gnu11 -w "-DELO_UPDATE_KEY=\"$pub\"" -o "$w/bin/elod" src/elod.c src/chat.c src/nl.c src/code.c src/helper.c src/owner.c vendor/monocypher.c vendor/monocypher-ed25519.c
 cp -r plugins "$w/plugins"; mkdir -p "$w/build/plugins"
 one() { # ID USES PLATFORMS API SOURCE: a plugin that misbehaves
     mkdir -p "$w/plugins/$1"

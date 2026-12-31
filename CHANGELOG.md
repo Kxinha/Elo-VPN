@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0
+
+- Remote access: whoever sits at the PC comes first. When you touch your mouse, your keyboard or a controller, your friend lets go of everything, and waits until you were still for 3 seconds. Before, the two of you fought for the mouse. Your friend sees why nothing moves.
+- Ctrl+F3 at your own PC throws your friend out at once, from any window. A friend who comes in without asking also has to ask the next time.
+- A controller of your friend does not wait, so that two people can play together. To use the mouse and the keyboard both at once, turn off You come first, in the dialog that lets your friend in or with Change.
+- Both work on Windows 10 and 11, KDE Plasma, GNOME, Hyprland, Sway and labwc. Only the PC that is used needs this version.
+- On Linux a small service notices the mouse and the keyboard, because Wayland does not show them to Elo. It runs only while a friend uses the PC, has no network, and never says which key it was.
+
 ## 0.25.3
 
 - Fixed: a friend who closed Elo and opened it again could stay away for hours, or for good. Many routers give the PC another port then, and whether Elo found it depended on which of the two had the lower number. Now it does not matter: in our tests it takes 5 to 20 seconds. When your friend comes back many hours later it usually takes less than a minute, and sometimes a few.

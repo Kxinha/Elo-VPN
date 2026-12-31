@@ -49,6 +49,8 @@ if [ "$1" -eq 0 ]; then elo_gone; fi
 /usr/lib/elo
 /usr/lib/systemd/system/elo.service
 /usr/lib/systemd/system/elo.socket
+/usr/lib/systemd/system/elo-owner.service
+/usr/lib/systemd/system/elo-owner.socket
 /usr/lib/NetworkManager/conf.d/elo.conf
 /usr/share/applications/elo.desktop
 /usr/share/polkit-1/actions/com.kxinha.elo.policy

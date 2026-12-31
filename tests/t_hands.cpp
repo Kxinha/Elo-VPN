@@ -7,6 +7,7 @@
 //   t_hands settle SECONDS  only the question of the desktop, as the properties of a friend ask it: after it, drive comes in without one
 //   t_hands look SECONDS [PICTURE.png]  shares the screen as in a chat, without the mouse and the keyboard: how large it is, and how many pictures a second
 //   t_hands obey SECONDS  asks the desktop, says "ready", and then does each line that comes in: at X Y, by X Y, button N ON, wheel X Y, key CODE ON
+//   t_hands sit SECONDS   a friend moves, types and presses Ctrl and F3 all the time, by the rules of Elo, and it says when somebody at this PC does something: nobody else may count. With "grip" at the end that person also uses the PC of somebody else, for the first half of the time
 // Run it on a desktop of its own, such as one that exists only inside a
 // container: drive opens the other one itself.
 #include "../src/capture.h"
@@ -109,6 +110,61 @@ int main(int argc, char **argv)
         int r = app.exec();
         if (t.joinable()) t.detach();
         fflush(stdout), _exit(r);
+    }
+    if (!strcmp(argv[1], "sit")) {
+        struct Counted : control::Hands { // what gets through to this PC
+            std::shared_ptr<Hands> h;
+            std::atomic<int> n{0};
+            void at(double x, double y) override { n++, h->at(x, y); }
+            void by(int x, int y) override { n++, h->by(x, y); }
+            void button(int b, bool on) override { n++, h->button(b, on); }
+            void wheel(int x, int y) override { n++, h->wheel(x, y); }
+            void key(int c, bool on, bool again) override { n++, h->key(c, on, again); }
+        };
+        auto hands = std::make_shared<Counted>();
+        control::Puppet puppet;
+        std::unique_ptr<Capture> c(Capture::make(true));
+        std::unique_ptr<control::Owner> owner;
+        std::atomic<bool> stop{false};
+        std::thread t;
+        QElapsedTimer time;
+        std::mutex m;
+        auto say = [&](const char *what, int n) { std::lock_guard g(m); printf("%6lld %s %d\n", static_cast<long long>(time.elapsed()), what, n), fflush(stdout); };
+        Capture::Want w;
+        w.away = true, time.start();
+        c->failed = [&](const QString &e) { printf("no: %s\n", e.toUtf8().constData()), fflush(stdout), _exit(1); };
+        c->ready = [&](bool) {
+            if (t.joinable()) return;
+            hands->h = c->hands(), puppet.use(hands), puppet.allow(control::All);
+            owner.reset(control::Owner::make([&](bool alarm) { if (alarm) say("OUT", 0); else if (puppet.here()) say("somebody is here, after", hands->n.exchange(0)); }));
+            t = std::thread([&] {
+                auto does = [&](std::initializer_list<uint8_t> b) { puppet.feed(b.begin(), b.size(), [](char) {}); };
+                bool waited = false;
+                for (int i = 0; !stop; i++) {
+                    does({'m', uint8_t(100 + i % 20), 0, 100, 0});
+                    if (i % 5 == 1) does({'k', 0, 57, 1}), does({'k', 0, 57, 0}), does({'w', 0, 0, 0, 120});
+                    if (i % 10 == 5) for (auto k : {std::pair(29, 1), std::pair(61, 1), std::pair(61, 0), std::pair(29, 0)}) does({'k', 0, uint8_t(k.first), uint8_t(k.second)}), QThread::msleep(20);
+                    if (const bool now = puppet.waits(); now != waited) if (!(waited = now)) say("the friend goes on, after", hands->n.exchange(0));
+                    QThread::msleep(100);
+                }
+            });
+            say("ready, noticed", owner->sees());
+        };
+        QWidget far_away; // as the picture of another PC, which has the mouse and the keyboard
+        std::unique_ptr<control::Grip> grip;
+        if (argc > 3) {
+            far_away.resize(500, 300), far_away.show(), far_away.activateWindow(), far_away.raise();
+            grip.reset(control::Grip::make(far_away.windowHandle()));
+            static int moves_ = 0, keys_ = 0;
+            grip->moved = [](double, double) { moves_++; }, grip->pressed = [](int, char, bool, bool) { keys_++; };
+            QTimer::singleShot(900, &app, [&] { far_away.activateWindow(), grip->keys(true), grip->lock(true), say("it has the mouse and the keyboard, in front", far_away.isActiveWindow()); });
+            QTimer::singleShot(atoi(argv[2]) * 500, &app, [&] { grip->lock(false), grip->keys(false), say("not any more, movements", moves_), say("and keys", keys_); });
+        }
+        c->start(w), QTimer::singleShot(atoi(argv[2]) * 1000, &app, [&] { app.quit(); });
+        app.exec(), stop = true;
+        if (t.joinable()) t.join();
+        const bool sees = owner && owner->sees();
+        owner.reset(), say("the end, the friend did", hands->n), printf("INFO it %s\n", sees ? "sees" : "does not see"), fflush(stdout), _exit(0);
     }
 #ifdef Q_OS_WIN
     if (!strcmp(argv[1], "place")) { // N X Y: that screen goes there

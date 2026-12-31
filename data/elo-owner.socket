@@ -1,0 +1,9 @@
+[Unit]
+Description=Elo, tells that somebody uses the mouse or the keyboard of this PC, only while a friend uses it too
+PartOf=elo.socket
+
+[Socket]
+ListenStream=/run/elo/owner.sock
+# Who may listen is decided by the service: the person at the screen, and root.
+SocketMode=0666
+RemoveOnStop=yes

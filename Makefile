@@ -10,7 +10,7 @@ SVC_CFLAGS = -D_GNU_SOURCE -Os -std=gnu11 $(WARN) -fstack-protector-strong -fPIE
 ifeq ($(findstring FORTIFY,$(CPPFLAGS) $(CFLAGS)),)
 SVC_CFLAGS += -D_FORTIFY_SOURCE=2
 endif
-SVC = src/elod.c src/chat.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+SVC = src/elod.c src/chat.c src/nl.c src/code.c src/helper.c src/owner.c vendor/monocypher.c vendor/monocypher-ed25519.c
 
 TRAY_BASE = -Os -std=gnu11 $(WARN) -Wno-unused-function -fno-asynchronous-unwind-tables -fno-unwind-tables \
             -fno-ident -ffunction-sections -fdata-sections
@@ -78,7 +78,7 @@ build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/u
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
-USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c src/owner.c vendor/monocypher.c vendor/monocypher-ed25519.c
 USER_FLAGS ?= -O2
 build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
@@ -124,6 +124,9 @@ build/t_hands: tests/t_hands.cpp $(AUDIO)
 	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(AUDIO) $(QT_LIBS) $(SOUND_LIBS)
 build/t_pads: tests/t_pads.cpp src/hands_linux.cpp src/control.h src/wayland.h $(AUDIO)
 	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(filter-out build/hands.o,$(AUDIO)) $(QT_LIBS) $(SOUND_LIBS)
+build/t_owner: tests/t_owner.c
+	@mkdir -p build
+	$(CC) -D_GNU_SOURCE -O1 -g -std=gnu11 $(WARN) -static -o $@ $<
 build/t_talk: tests/t_talk.cpp src/talk_apps.h
 	@mkdir -p build
 	$(CXX) -std=c++17 $(WARN) -o $@ $<
@@ -182,6 +185,8 @@ install: all
 	install -Dm644 data/com.kxinha.elo.policy $(SHARE)/polkit-1/actions/com.kxinha.elo.policy
 	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
 	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
+	install -Dm644 data/elo-owner.socket $(LIBDIR)/systemd/system/elo-owner.socket
+	install -Dm644 data/elo-owner.service $(LIBDIR)/systemd/system/elo-owner.service
 	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
 	install -Dm644 data/elo.desktop $(SHARE)/applications/elo.desktop
 	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-online-symbolic elo-vpn-call-symbolic elo-vpn-sharing-symbolic elo-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done

@@ -4093,6 +4093,17 @@ static void command(struct client *c, char *l)
         }
     } else if (!strcmp(l, "let_go")) { /* whoever is using this PC stops now */
         chat_let_go();
+    } else if (!strcmp(l, "out")) { /* ID: with the key for it, Ctrl and F3. That friend also has to ask the next time */
+        struct peer *p = peer_find(arg);
+        if (!p || !id_is(p->card.pub, arg)) err = "unknown";
+        else {
+            char t[80];
+            const int free = trust_of(p->card.pub);
+            chat_let_go();
+            if (free) trust_set(p->card.pub, 0), save_state();
+            if (free && p->state == S_UP) about(p, 0), ask_soon(p);
+            snprintf(t, sizeof t, "out %s\t%s\t%d\n", arg, p->card.name, !!free), chat_notice(t);
+        }
     } else if (!strcmp(l, "tell")) { /* online 0|1, joined 0|1: the notices */
         int *v = !strncmp(arg, "online ", 7) ? &tell_online : !strncmp(arg, "joined ", 7) ? &tell_joined : 0;
         if (!v || (arg[7] != '0' && arg[7] != '1')) err = "command";
@@ -4453,6 +4464,7 @@ int elo_main(int argc, char **argv)
 #else
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "owner")) return owner_main(argc - 1, argv + 1);
     const char *dir = getenv("STATE_DIRECTORY");
     snprintf(sock_path, sizeof sock_path, "/run/elo/elo.sock");
     snprintf(state_path, sizeof state_path, "%s/state", dir ? dir : "/var/lib/elo");
@@ -4472,7 +4484,7 @@ int main(int argc, char **argv)
                             "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
-                            "            trust ID 0..7 (uses this PC without asking: 1 mouse + 2 keyboard + 4 controller) | let_go (ends it now)\n"
+                            "            trust ID 0..7 (uses this PC without asking: 1 mouse + 2 keyboard + 4 controller) | let_go (ends it now) | out ID (that friend also has to ask the next time)\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
         }

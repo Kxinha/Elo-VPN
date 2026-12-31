@@ -4,6 +4,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -54,6 +55,11 @@ struct PadState {
     int16_t lx = 0, ly = 0, rx = 0, ry = 0; // up and to the right are positive
     bool operator==(const PadState &p) const { return on == p.on && buttons == p.buttons && lt == p.lt && rt == p.rt && lx == p.lx && ly == p.ly && rx == p.rx && ry == p.ry; }
     bool operator!=(const PadState &p) const { return !(*this == p); }
+    bool still() const // nobody plays with it. An old stick does not quite come back to the middle
+    {
+        auto off = [](int v) { return v > 12000 || v < -12000; };
+        return !on || (!buttons && lt < 60 && rt < 60 && !off(lx) && !off(ly) && !off(rx) && !off(ry));
+    }
     void write(uint8_t *b) const { b[0] = on, put16(b + 1, buttons), b[3] = lt, b[4] = rt, put16(b + 5, lx), put16(b + 7, ly), put16(b + 9, rx), put16(b + 11, ry); }
     static PadState read(const uint8_t *b)
     {
@@ -75,7 +81,7 @@ inline constexpr Place places[] = {
     {113, 0x120}, {114, 0x12e}, {115, 0x130}, {117, 0x59}, {119, 0x145}, {121, 0x7e}, {124, 0x7d}, {125, 0x15b}, {126, 0x15c}, {127, 0x15d},
     {140, 0x121}, {155, 0x16c}, {158, 0x16a}, {159, 0x169}, {163, 0x119}, {164, 0x122}, {165, 0x110}, {166, 0x124}, {172, 0x132}, {173, 0x167},
     {183, 0x64}, {184, 0x65}, {185, 0x66}, {186, 0x67}, {187, 0x68}, {188, 0x69}, {189, 0x6a}, {190, 0x6b}, {191, 0x6c}, {192, 0x6d}, {193, 0x6e}, {194, 0x76}};
-enum { KeysMost = 256, PauseKey = 119, NumKey = 69 };
+enum { KeysMost = 256, PauseKey = 119, NumKey = 69, AlarmKey = 61 /* F3 */ };
 inline int scan_of(int key) // 0: no such key
 {
     if (key >= 1 && key <= 83) return key;
@@ -146,6 +152,20 @@ public:
     static PadsIn *make(News news);
 };
 
+// Whoever sits at this PC, while a friend uses it: that person comes first, and
+// has a key that throws the friend out. What the friend does is not among this,
+// also when Windows tells programs of both. Only while it is there: on Linux a
+// small service looks at the mouse and the keyboard, see owner.c.
+class Owner {
+public:
+    using Did = std::function<void(bool alarm)>; // from a thread of its own, ten times a second at most. alarm: Ctrl and F3
+    virtual ~Owner() = default;
+    virtual bool sees() const = 0;  // false: not yet, or this PC does not let it
+    static Owner *make(Did did);
+    static bool possible();         // now, without starting anything
+};
+enum : unsigned { Theirs = 0x456c6f31 }; // on Windows all that a friend does carries it
+
 // The mouse and the keyboard of this PC while they work in the other one: also
 // the keys that the desktop keeps for itself, and the mouse without an edge.
 class Grip {
@@ -164,6 +184,7 @@ public:
 // that nothing stays pressed when the friend leaves or may not go on.
 class Puppet {
 public:
+    enum { Patience = 3000 };       // ms after the last thing that the person at this PC did
     std::function<void(int n)> screen;
     std::function<void(int height, int fps, int share)> quality;
     void shakes(PadsOut::Shake f) { std::lock_guard<std::mutex> g(shaking); shake = std::move(f); }
@@ -176,6 +197,26 @@ public:
         drop(can & ~what), can = what & All, no_pads = false; // that may have been solved since
     }
     void release() { std::lock_guard<std::mutex> g(lock); drop(All); }
+    // Somebody here uses the mouse, the keyboard or a controller. What the friend
+    // holds is let go, and the mouse and the keyboard of the friend do nothing until
+    // that person was still for a moment. Then they have to press again: what is in
+    // front by now may not be what they meant. A controller of the friend goes on,
+    // or two people could not play together. True: the friend waits from now on.
+    bool here() { std::lock_guard<std::mutex> g(lock); return mine(); }
+    bool here(int n, const PadState &p) // a controller only says what changes, and may be held for long
+    {
+        std::lock_guard<std::mutex> g(lock);
+        const bool first = !left();
+        const unsigned was = busy;
+        busy = p.still() ? was & ~(1u << n) : was | 1u << n;
+        if (was | busy) mine(), busy_at = clock();
+        return first && left();
+    }
+    int waits() { std::lock_guard<std::mutex> g(lock); return int(left()); } // ms that it still takes at least, 0: the friend may
+    void go_on() { std::lock_guard<std::mutex> g(lock); until = busy = 0; }
+    // Windows does not say who pressed the keys that throw the friend out: they may
+    // be those of the friend, meant for something in this PC
+    static bool their_alarm() { return clock() - alarm_at < 500; }
     ~Puppet() { release(); }
     // all the bytes that came, in pieces of any size. False: this is not from an Elo
     template <class Shown> bool feed(const uint8_t *b, size_t n, Shown other)
@@ -198,6 +239,21 @@ private:
     std::shared_ptr<Hands> h;
     std::unique_ptr<PadsOut> pads;
     std::atomic<int> can{0};
+    static inline std::atomic<int64_t> alarm_at{-1000000}; // when the friend pressed that key
+    int64_t until = 0, busy_at = 0; // the friend waits until then
+    unsigned busy = 0;              // controllers of this PC that somebody plays with
+    static int64_t clock() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    int64_t left() const // one that is broken, and always says the same, does not count for ever
+    {
+        if (!until) return 0;
+        const int64_t now = clock();
+        return busy && now - busy_at < 60000 ? int64_t(Patience) : std::max<int64_t>(0, until - now);
+    }
+    bool mine()
+    {
+        const bool first = !left();
+        return drop(Mouse | Keys), until = clock() + Patience, first;
+    }
     bool have = false, held[KeysMost] = {}, plugged[PadsMost] = {}, no_pads = false;
     unsigned buttons = 0;
     int need = 0, at = 0;
@@ -228,13 +284,14 @@ private:
             else plugged[n] = p.on;
             return;
         }
-        if (!h) return;
+        if (!h || left()) return;
         if (kind == 'k') {
             int code = get16(b);
             bool on = b[2];
             if (!(can & Keys) || code >= KeysMost || !scan_of(code) || (!on && !held[code]) || (b[2] == 2 && !held[code])) return;
             bool again = held[code] && on;
             held[code] = on;
+            if (code == AlarmKey) alarm_at = clock();
             return h->key(code, on, again);
         }
         if (!(can & Mouse)) return;

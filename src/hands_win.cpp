@@ -6,10 +6,12 @@
 // keyboard, the mouse without an edge for a game, and the controllers. Those in
 // the hand are read with XInput, and the ones of a PlayStation from their HID
 // device. The one of a friend is made by the driver ViGEmBus, as Windows has no
-// other way for it: Elo offers to install it, see PadHelp in remote_ui.h.
+// other way for it: Elo offers to install it, see PadHelp in remote_ui.h. And
+// whoever sits at this PC while a friend uses it, whom raw input tells apart.
 #include "control.h"
 #include <QWindow>
 #include <cwctype>
+#include <map>
 #include <string>
 #include <thread>
 #include <windows.h>
@@ -33,6 +35,28 @@ struct Event { // that stays set until somebody resets it
     Event(const Event &) = delete;
     ~Event() { CloseHandle(h); }
 };
+
+// While this PC is used by one friend, whoever sits at it may use the PC of
+// another one. Windows gives the raw input of the mouse to one window of a
+// program, and does not call the hook for the keys while the same program has
+// the raw input of the keyboard. So the grip has both for that time, and
+// WinOwner hears from it.
+enum { Mice = WM_APP + 1, Board, Touched, Alarm }; // the first two: the grip took it, or let go of it
+static std::atomic<HWND> sitting{nullptr};      // the window of WinOwner, while there is one
+static std::atomic<bool> has_mice{false}, has_board{false}; // the grip
+static void grips(std::atomic<bool> &what, UINT is, bool on)
+{
+    what = on;
+    if (HWND w = sitting) SendMessageTimeoutW(w, is, 0, 0, SMTO_NORMAL, 200, nullptr); // it is over when this is
+}
+static void to_owner(UINT what, ULONG_PTR by)
+{
+    static std::atomic<ULONGLONG> last{0};
+    const HWND w = sitting;
+    const ULONGLONG t = GetTickCount64();
+    if (!w || by == Theirs || (what == Touched && t - last < 50)) return;
+    last = t, PostMessageW(w, what, 0, 0);
+}
 
 // -------------------------------------------------- the keyboard and the mouse
 class WinGrip : public Grip {
@@ -59,6 +83,9 @@ class WinGrip : public Grip {
         if (!scan) scan = int(MapVirtualKeyW(k.vkCode, MAPVK_VK_TO_VSC)); // pressed by a program that did not say it
         if (scan > 0xff) return true; // the Ctrl that Windows makes up beside AltGr
         const int code = key_of_windows(unsigned(scan) | (k.flags & LLKHF_EXTENDED ? 0x100 : 0));
+        const bool ctrl = down[29] || down[97], more = down[42] || down[54] || down[56] || down[100] || down[125] || down[126];
+        if (sitting && on && code == AlarmKey && ctrl && !more && k.dwExtraInfo != Theirs) return to_owner(Alarm, 0), true; // the friend who uses this PC is meant
+        to_owner(Touched, k.dwExtraInfo);
         if (!down[code] && (!on || GetAsyncKeyState(int(k.vkCode)) & 0x8000)) return false; // it went down before all this: Windows also has to know that it comes up
         const bool again = on && down[code];
         down[code] = on;
@@ -74,8 +101,10 @@ class WinGrip : public Grip {
     {
         RAWINPUT r;
         UINT n = sizeof r;
-        if (!held || GetRawInputData(h, RID_INPUT, &r, &n, sizeof r.header) == UINT(-1) || r.header.dwType != RIM_TYPEMOUSE || GetForegroundWindow() != window) return;
+        if (GetRawInputData(h, RID_INPUT, &r, &n, sizeof r.header) == UINT(-1) || r.header.dwType != RIM_TYPEMOUSE) return;
         const RAWMOUSE &m = r.data.mouse;
+        to_owner(Touched, m.ulExtraInformation);
+        if (!held || GetForegroundWindow() != window) return;
         int dx = int(m.lLastX), dy = int(m.lLastY);
         if (m.usFlags & MOUSE_MOVE_ABSOLUTE) {
             const bool all = m.usFlags & MOUSE_VIRTUAL_DESKTOP;
@@ -96,16 +125,18 @@ class WinGrip : public Grip {
         HHOOK hook = nullptr;
         auto mice = [w](bool on) {
             RAWINPUTDEVICE d{1, 2, DWORD(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? w : nullptr};
+            if (on) grips(has_mice, Mice, true);
             RegisterRawInputDevices(&d, 1, sizeof d);
+            if (!on) grips(has_mice, Mice, false);
         };
         for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) {
             if (m.hwnd) { DispatchMessageW(&m); continue; }
-            if (m.message == Keys_ && !hook) memset(down, 0, sizeof down), hook = SetWindowsHookExW(WH_KEYBOARD_LL, key, c.hInstance, 0);
-            if (m.message == NoKeys && hook) UnhookWindowsHookEx(hook), hook = nullptr;
+            if (m.message == Keys_ && !hook) memset(down, 0, sizeof down), grips(has_board, Board, true), hook = SetWindowsHookExW(WH_KEYBOARD_LL, key, c.hInstance, 0);
+            if (m.message == NoKeys && hook) UnhookWindowsHookEx(hook), hook = nullptr, grips(has_board, Board, false);
             if (m.message == Raw) last_x = -1, mice(true);
             if (m.message == NoRaw) mice(false);
         }
-        if (hook) UnhookWindowsHookEx(hook);
+        if (hook) UnhookWindowsHookEx(hook), grips(has_board, Board, false);
         if (w) DestroyWindow(w);
     }
     void say(UINT m) { PostThreadMessageW(id, m, 0, 0); }
@@ -141,6 +172,144 @@ public:
     }
 };
 Grip *Grip::make(QWindow *w) { return new WinGrip(w); }
+
+// -------------------------------------------------------- whoever sits at this PC
+// Raw input tells of each mouse, touchpad, finger, pen and key, whatever is in
+// front. What the friend does comes along, and carries Theirs. Over a window of
+// the administrator it says nothing, and there the friend cannot do anything
+// either. The key that throws the friend out works there too: Windows keeps it
+// for who asks for it, and does not let the others see it go down.
+class WinOwner : public Owner {
+    enum { Rest = 1, Held, Again, Every = 100 };  // the timers; ms between two that are told
+    const Did did;
+    std::thread work;
+    DWORD id = 0;
+    std::atomic<bool> ready{false};
+    // only of the thread
+    HWND ear = nullptr;
+    std::map<int, UINT> down;       // the keys and the buttons that are held, by the number of Linux, with their names here
+    ULONGLONG told = 0, from = 0, at = 0; // when that was told; since when these movements are added up; when one of those changed
+    LONGLONG dx = 0, dy = 0;
+    LONG last_x = -100000, last_y = -100000; // of a mouse that says where it is, as in a virtual machine
+    bool waits = false, mice = false, board = false; // the last two: what it hears by itself
+
+    static void listen(USHORT page, USHORT what, HWND w) // null: not any more
+    {
+        RAWINPUTDEVICE d{page, what, DWORD(w ? RIDEV_INPUTSINK : RIDEV_REMOVE), w};
+        RegisterRawInputDevices(&d, 1, sizeof d);
+    }
+    void touched()
+    {
+        const ULONGLONG t = GetTickCount64();
+        if (t - told >= Every) return told = t, std::exchange(waits, false) ? void(KillTimer(ear, Rest)) : void(), did(false);
+        if (!std::exchange(waits, true)) SetTimer(ear, Rest, UINT(Every - (t - told)), nullptr);
+    }
+    void alarm() { if (!Puppet::their_alarm()) did(true); }
+    void press(int code, UINT name, bool on)
+    {
+        if (on) down[code] = name;
+        else down.erase(code);
+        at = GetTickCount64();
+        down.empty() ? KillTimer(ear, Held) : SetTimer(ear, Held, 400, nullptr);
+        touched();
+    }
+    bool any(int a, int b) const { return down.count(a) || down.count(b); }
+    void heard(HRAWINPUT h)
+    {
+        RAWINPUT r;
+        UINT n = sizeof r;
+        if (GetRawInputData(h, RID_HEADER, &r, &n, sizeof r.header) == UINT(-1)) return;
+        if (r.header.dwType == RIM_TYPEHID) return touched(); // a finger or a pen
+        n = sizeof r;
+        if (GetRawInputData(h, RID_INPUT, &r, &n, sizeof r.header) == UINT(-1)) return;
+        if (r.header.dwType == RIM_TYPEKEYBOARD) {
+            const RAWKEYBOARD &k = r.data.keyboard;
+            const bool on = !(k.Flags & RI_KEY_BREAK);
+            const int code = k.Flags & RI_KEY_E1 ? int(PauseKey) : key_of_windows(k.MakeCode | (k.Flags & RI_KEY_E0 ? 0x100u : 0));
+            if (k.ExtraInformation == Theirs || k.VKey == 0xff /* only a part of one */) return;
+            // that it came up is all that is seen of it when another program has asked for the same keys
+            if (!on && code == AlarmKey && any(29, 97) && !any(42, 54) && !any(56, 100) && !any(125, 126)) did(true);
+            return code ? press(code, k.VKey, on) : touched();
+        }
+        const RAWMOUSE &m = r.data.mouse;
+        if (m.ulExtraInformation == Theirs) return;
+        static const struct { USHORT on, off; UINT name; } five[] = {{RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP, VK_LBUTTON}, {RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP, VK_RBUTTON}, {RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP, VK_MBUTTON}, {RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP, VK_XBUTTON1}, {RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP, VK_XBUTTON2}};
+        for (auto &b : five) if (m.usButtonFlags & (b.on | b.off)) press(-int(b.name), b.name, m.usButtonFlags & b.on);
+        if (m.usButtonFlags & (RI_MOUSE_WHEEL | 0x800 /* the other wheel */)) touched();
+        if (m.usFlags & MOUSE_MOVE_ABSOLUTE) {
+            if (std::abs(m.lLastX - last_x) + std::abs(m.lLastY - last_y) > 200) last_x = m.lLastX, last_y = m.lLastY, touched();
+            return;
+        }
+        // a desk that shakes moves a mouse too, a hair to one side and back
+        const ULONGLONG t = GetTickCount64();
+        if (t - from > 200) from = t, dx = dy = 0;
+        dx += m.lLastX, dy += m.lLastY;
+        if (std::llabs(dx) + std::llabs(dy) >= 10) from = 0, touched();
+    }
+    void tick(WPARAM which)
+    {
+        if (which == Again && ask()) KillTimer(ear, Again);
+        if (which == Rest) KillTimer(ear, Rest), waits = false, touched();
+        if (which != Held) return;
+        // what came up while a window of the administrator was in front was not heard
+        for (auto i = down.begin(); i != down.end();) i = GetAsyncKeyState(int(i->second)) & 0x8000 ? std::next(i) : down.erase(i);
+        if (down.empty() || GetTickCount64() - at > 60000) KillTimer(ear, Held); // one that is stuck is nobody
+        else touched();
+    }
+    bool ask() { return RegisterHotKey(ear, 1, MOD_CONTROL | MOD_NOREPEAT, VK_F3); }
+    static LRESULT CALLBACK hear(HWND w, UINT m, WPARAM a, LPARAM b)
+    {
+        auto *me = reinterpret_cast<WinOwner *>(GetWindowLongPtrW(w, GWLP_USERDATA));
+        if (me && m == WM_INPUT) me->heard(reinterpret_cast<HRAWINPUT>(b));
+        if (me && m == WM_TIMER) me->tick(a);
+        if (me && m == WM_HOTKEY) me->alarm();
+        if (me && (m == Mice || m == Board)) me->own();
+        if (me && m == Touched) me->touched();
+        if (me && m == Alarm) me->did(true);
+        return DefWindowProcW(w, m, a, b);
+    }
+    void own() // what the grip has not
+    {
+        if (mice == has_mice) mice = !has_mice, listen(1, 2, mice ? ear : nullptr);
+        if (board == has_board) board = !has_board, listen(1, 6, board ? ear : nullptr);
+        if (!board) down.clear();
+    }
+    void run()
+    {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); // it does little, and a game may use all of this PC
+        WNDCLASSW c{};
+        c.lpfnWndProc = hear, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"EloOwner";
+        RegisterClassW(&c);
+        if (!(ear = CreateWindowExW(0, c.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, c.hInstance, nullptr))) return;
+        SetWindowLongPtrW(ear, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this)), sitting = ear;
+        static constexpr USHORT others[] = {4, 2, 5}; // a finger, a pen, a touchpad
+        for (USHORT o : others) listen(13, o, ear);
+        own();
+        if (!ask()) SetTimer(ear, Again, 5000, nullptr); // another program has it now
+        ready = true;
+        for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) DispatchMessageW(&m);
+        sitting = nullptr;
+        if (mice) listen(1, 2, nullptr);
+        if (board) listen(1, 6, nullptr);
+        for (USHORT o : others) listen(13, o, nullptr);
+        UnregisterHotKey(ear, 1), DestroyWindow(ear);
+    }
+public:
+    explicit WinOwner(Did f) : did(std::move(f))
+    {
+        Event queue;
+        work = std::thread([this, &queue] {
+            MSG m;
+            PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE), id = GetCurrentThreadId(), SetEvent(queue.h);
+            run();
+        });
+        WaitForSingleObject(queue.h, INFINITE);
+    }
+    ~WinOwner() override { PostThreadMessageW(id, WM_QUIT, 0, 0), work.join(); }
+    bool sees() const override { return ready; }
+};
+Owner *Owner::make(Did did) { return new WinOwner(std::move(did)); }
+bool Owner::possible() { return true; }
 
 // ---------------------------------------------------------------- the controllers
 // the devices that offer something, by the number of that offer

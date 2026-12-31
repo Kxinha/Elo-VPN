@@ -247,6 +247,14 @@ def part_control():
     A.ask(f'control {toB} 00000000000000b2'); result('nobody has a window there: said at once', A.until(lambda w: C(w, 'b2').get('state') == 'lost', 3), C(A, 'b2').get('state', ''))
     B = Win('b'); result('not any more', B.ask(f'trust {toA} 0') == 'ok' and A.until(lambda w: not P(w)['lets']) and 'trust ' not in open(f'{T}/b.state').read())
     A.ask(f'control {toB} 00000000000000b3'); result('asked again', B.until(lambda w: C(w, 'b3').get('remote') == '0'))
+    # Ctrl and F3 at that PC: out, and also no more without asking
+    tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.settimeout(1) # the service was another one before
+    result('out: only a friend, and only by the id', (B.ask('out 00000000'), B.ask('out'), B.ask(f'out {P(B)["name"]}')) == ('err unknown',) * 3 and C(B, 'b3')['state'] == 'wait')
+    B.ask(f'take {toA} 00000000000000b3 7003 ' + 'ab' * 16); A.until(lambda w: C(w, 'b3')['state'] == 'going'); notices()
+    r = B.ask(f'out {toA}'); A.until(lambda w: C(w, 'b3')['state'] == 'cancelled'); n = notices(); result('out of the PC, and the icon says it', r == 'ok' and C(A, 'b3')['state'] == 'cancelled' and f'out {toA}\tAna\t0\n' in n, repr(n))
+    B.ask(f'trust {toA} 3'); A.until(lambda w: P(w)['lets']); A.ask(f'control {toB} 00000000000000b4'); B.until(lambda w: C(w, 'b4').get('remote') == '3'); B.ask(f'take {toA} 00000000000000b4 7004 ' + 'ab' * 16); A.until(lambda w: C(w, 'b4')['state'] == 'going'); notices()
+    B.ask(f'out {toA}'); A.until(lambda w: not P(w)['lets']); n = notices(); result('one who could come in has to ask from now on', C(A, 'b4')['state'] == 'cancelled' and not P(A)['lets'] and P(B.hear(.2))['trust'] == 0 and f'out {toA}\tAna\t1\n' in n and 'trust ' not in open(f'{T}/b.state').read(), repr(n))
+    A.ask(f'control {toB} 00000000000000b5'); result('and is asked about again', B.until(lambda w: C(w, 'b5').get('remote') == '0'))
     B.ask(f'trust {toA} 7'); n = B.now['nets'][0]['id']; B.ask(f'leave {n}'); B.hear(.5); result('leaving the network ends it', 'trust ' not in open(f'{T}/b.state').read() and not B.now['peers'], str(B.now['peers'])[:80])
 def part_crowd():
     # more PCs than the 32 of before, all in one network: N=60 to change it

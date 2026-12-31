@@ -12,7 +12,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.25.3"
+#define ELO_VERSION "0.26.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -186,6 +186,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
     if (kind == 'r') text = T("Wants to use this PC. Click to answer.", "Quer usar este PC. Clique para responder.");
     if (kind == 'v') text = T("Is using this PC now, as you allowed.", "Está usando este PC agora, como você permitiu.");
+    if (kind == 'o') text = *text == '1' ? T("Is out of this PC, and has to ask the next time.", "Saiu deste PC e, da próxima vez, precisa pedir.") : T("Is out of this PC.", "Saiu deste PC.");
     add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
     dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
@@ -315,7 +316,7 @@ static void start_window(int has_token, const char *how);
 /* "msg PEER, name and text with tabs between them", and the others like it */
 static int friend_says(const char *l)
 {
-    static const struct { const char *word; char kind; } all[] = {{"msg ", 0}, {"file ", 'f'}, {"screen ", 's'}, {"remote ", 'r'}, {"serve ", 'v'}};
+    static const struct { const char *word; char kind; } all[] = {{"msg ", 0}, {"file ", 'f'}, {"screen ", 's'}, {"remote ", 'r'}, {"serve ", 'v'}, {"out ", 'o'}};
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++) if (rt_startswith(l, all[i].word)) {
         char b[400], *p[3];
         path_join(b, sizeof b, l + rt_strlen(all[i].word), "");
@@ -439,7 +440,7 @@ static int item_props(struct db_w *w, int id, const char *key)
     switch (id) {
     case ID_ROOT: SP("children-display", "submenu"); break;
     case ID_STATE: SP("label", state_text()), NP("enabled", 'b', 0); break;
-    case ID_STOP: SP("label", T("End the remote access", "Encerrar o acesso remoto")), SP("icon-name", "process-stop"), NP("visible", 'b', !!(busy & 4)); break;
+    case ID_STOP: SP("label", T("End the remote access (Ctrl+F3)", "Encerrar o acesso remoto (Ctrl+F3)")), SP("icon-name", "process-stop"), NP("visible", 'b', !!(busy & 4)); break;
     case ID_SEP1: case ID_SEP2: SP("type", "separator"); break;
     case ID_OPEN: SP("label", T("Open Elo", "Abrir o Elo")), SP("icon-name", "elo-vpn"); break;
     case ID_ON:

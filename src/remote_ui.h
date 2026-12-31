@@ -10,6 +10,7 @@ namespace remote {
 static QSettings &file() { static QSettings f("elo", "elo"); return f; }
 static constexpr int Heights[] = {720, 1080, 4320}, Speeds[] = {30, 60, 120};
 static int usual() { return file().value("remote/can", int(control::Mouse | control::Keys)).toInt() & control::All; } // what the person marked the last time
+static bool first() { return file().value("remote/first", true).toBool(); } // whoever sits at this PC comes before the friend
 }
 
 // One of the three things that a friend may use: a large button that stays in.
@@ -150,25 +151,32 @@ public:
 // After "Accept", and again with "Change": what the friend may use now.
 class ControlDialog : public QDialog {
 public:
-    std::function<void(int can, bool sound)> go;
+    std::function<void(int can, bool sound, bool first)> go;
     Abilities *may = new Abilities;
     PadHelp *help = new PadHelp;
-    Switch *sound = new Switch;
+    Switch *sound = new Switch, *first = new Switch;
     QPushButton *yes, *no;
-    ControlDialog(QWidget *p, const QString &who, int can, bool with_sound, bool live) : QDialog(p), yes(button(live ? T("Done", "Pronto") : T("Let in", "Liberar"), true)), no(live ? nullptr : button(T("Cancel", "Cancelar")))
+    ControlDialog(QWidget *p, const QString &who, int can, bool with_sound, bool comes_first, bool live) : QDialog(p), yes(button(live ? T("Done", "Pronto") : T("Let in", "Liberar"), true)), no(live ? nullptr : button(T("Cancel", "Cancelar")))
     {
         setWindowTitle(T("Remote access", "Acesso remoto"));
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
-        v->addWidget(label(live ? T("It changes at once, without stopping.", "Muda na hora, sem parar.")
+        const bool sees = control::Owner::possible();
+        v->addWidget(label((live ? T("It changes at once, without stopping.", "Muda na hora, sem parar.")
                                 : (QGuiApplication::screens().size() > 1 ? T("%1 will see your screens, and what you mark here works as if sitting at this PC. You can change it or stop at any moment.", "%1 vai ver as suas telas, e o que você marcar aqui funciona como se estivesse sentado neste PC. Você pode mudar ou parar a qualquer momento.")
-                                                                         : T("%1 will see your screen, and what you mark here works as if sitting at this PC. You can change it or stop at any moment.", "%1 vai ver a sua tela, e o que você marcar aqui funciona como se estivesse sentado neste PC. Você pode mudar ou parar a qualquer momento.")).arg(who), look::soft, .95));
+                                                                         : T("%1 will see your screen, and what you mark here works as if sitting at this PC. You can change it or stop at any moment.", "%1 vai ver a sua tela, e o que você marcar aqui funciona como se estivesse sentado neste PC. Você pode mudar ou parar a qualquer momento.")).arg(who))
+                               + (sees ? T(" Ctrl+F3 throws %1 out at once.", " Ctrl+F3 tira %1 na hora.").arg(who) : QString()), look::soft, .95));
         auto *c = new Card;
         c->in->addWidget(label(T("What may %1 use?", "O que %1 pode usar?").arg(who), look::text, 1.08, true)), c->in->addSpacing(2), c->in->addWidget(may), c->in->addWidget(help);
-        auto *h = new QHBoxLayout;
-        auto *l = new QVBoxLayout;
-        l->setSpacing(2), l->addWidget(label(T("Sound of this PC", "Som deste PC"), look::text, 1, true)), l->addWidget(label(T("Without Elo and the talk apps.", "Sem o Elo e os apps de conversa."), look::soft, .93));
-        h->setSpacing(14), h->addLayout(l, 1), h->addWidget(sound, 0, Qt::AlignVCenter), c->in->addSpacing(6), c->in->addLayout(h), v->addWidget(c);
+        auto row = [c](Switch *b, const QString &title, const QString &text) {
+            auto *h = new QHBoxLayout;
+            auto *l = new QVBoxLayout;
+            l->setSpacing(2), l->addWidget(label(title, look::text, 1, true)), l->addWidget(label(text, look::soft, .93));
+            h->setSpacing(14), h->addLayout(l, 1), h->addWidget(b, 0, Qt::AlignVCenter), c->in->addSpacing(6), c->in->addLayout(h), b->setAccessibleName(title);
+        };
+        if (sees) row(first, T("You come first", "Você tem prioridade"), T("When you use this PC, %1 waits 3 seconds.", "Quando você mexe, %1 espera 3 segundos.").arg(who));
+        else first->setParent(this), first->hide();
+        row(sound, T("Sound of this PC", "Som deste PC"), T("Without Elo and the talk apps.", "Sem o Elo e os apps de conversa.")), v->addWidget(c);
         if (!live) {
             auto *a = label(Capture::asks(), look::soft, .95);
             v->addWidget(a), a->setVisible(!a->text().isEmpty());
@@ -180,21 +188,21 @@ public:
                 connect(x, &QPushButton::clicked, this, [this, a, w] { Capture::chosen(true), a->setText(Capture::asks()), a->show(), w->hide(), fit_to(this); });
             }
         }
-        may->set(can), sound->set(with_sound), sound->setAccessibleName(T("Sound of this PC", "Som deste PC"));
+        may->set(can), sound->set(with_sound), first->set(comes_first);
         auto *b = new QHBoxLayout;
         b->setSpacing(8);
         if (no) b->addWidget(no, 1), connect(no, &QPushButton::clicked, this, &QDialog::reject);
         b->addWidget(yes, 1), v->addLayout(b);
         auto changed = [this, live] { if (help->fill(may->bits() & control::Pad)) fit_to(this); if (live) tell(); };
         may->news = changed, help->changed = [this, live] { fit_to(this); if (live) tell(); };
-        connect(sound, &QAbstractButton::clicked, this, [this, changed] { sound->set(!sound->isChecked()), changed(); });
+        for (Switch *x : {sound, first}) connect(x, &QAbstractButton::clicked, this, [x, changed] { x->set(!x->isChecked()), changed(); });
         connect(yes, &QPushButton::clicked, this, [this, live] { accept(); if (!live) tell(); });
         help->fill(can & control::Pad), resize(400, 10), yes->setFocus();
     }
     void tell()
     {
-        remote::file().setValue("remote/can", may->bits()), remote::file().setValue("remote/sound", sound->isChecked());
-        if (go) go(may->bits(), sound->isChecked());
+        remote::file().setValue("remote/can", may->bits()), remote::file().setValue("remote/sound", sound->isChecked()), remote::file().setValue("remote/first", first->isChecked());
+        if (go) go(may->bits(), sound->isChecked(), first->isChecked());
     }
     void showEvent(QShowEvent *) override { fit_to(this); }
 };
@@ -212,7 +220,7 @@ public:
         setAttribute(Qt::WA_ShowWithoutActivating), setAttribute(Qt::WA_TranslucentBackground), setWindowTitle(T("Remote access", "Acesso remoto"));
         auto *h = new QHBoxLayout(this);
         auto *b = MyScreen::halt_button();
-        h->setContentsMargins(30, 6, 7, 6), h->setSpacing(12), h->addWidget(text), h->addWidget(b), text->setWordWrap(false), b->setFocusPolicy(Qt::NoFocus);
+        h->setContentsMargins(30, 6, 7, 6), h->setSpacing(12), h->addWidget(text), h->addWidget(label("Ctrl+F3", look::soft, .9)), h->addWidget(b), text->setWordWrap(false), b->setFocusPolicy(Qt::NoFocus);
         connect(b, &QPushButton::clicked, this, [stop] { stop(); }, Qt::QueuedConnection); // it takes this window away
         text->setText(text->fontMetrics().elidedText(T("%1 is using this PC", "%1 está usando este PC").arg(who), Qt::ElideRight, 360)), adjustSize();
         const QRect r = QGuiApplication::primaryScreen()->availableGeometry();
@@ -288,7 +296,7 @@ public:
             if (now >= 0 && now < each.size()) each[now]->setChecked(true);
         }
         // it goes aside when it covers something, pushed at any point of it
-        bool push(QAbstractButton *b, QEvent *e)
+        bool push(QObject *b, QEvent *e) // only a button gets these: one that is on its way out is none any more
         {
             const bool down = e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick;
             if (!down && e->type() != QEvent::MouseMove && e->type() != QEvent::MouseButtonRelease) return false;
@@ -296,10 +304,10 @@ public:
             const int now = int(m->globalPosition().x());
             if (down) return from = now - x(), moved = false;
             if (e->type() == QEvent::MouseMove && m->buttons() & Qt::LeftButton && (moved || std::abs(now - from - x()) > 4)) moved = true, at = qBound(0., double(now - from) / qMax(1, parentWidget()->width() - width()), 1.), view()->place();
-            return moved && (b->setDown(false), true); // and that is no click
+            return moved && (static_cast<QAbstractButton *>(b)->setDown(false), true); // and that is no click
         }
         bool event(QEvent *e) override { return push(this, e) || QAbstractButton::event(e); }
-        bool eventFilter(QObject *o, QEvent *e) override { return push(static_cast<QAbstractButton *>(o), e); }
+        bool eventFilter(QObject *o, QEvent *e) override { return push(o, e); }
         void paintEvent(QPaintEvent *) override
         {
             QPainter g(this);
@@ -371,6 +379,7 @@ public:
             }
             down[code] = on;
         }
+        if (on && !again && waits) QMetaObject::invokeMethod(this, [this] { tried(); }, Qt::QueuedConnection);
         if (may & control::Keys) j->wire->key(code, again && on ? 2 : on);
     }
     void command(char what)
@@ -427,8 +436,17 @@ public:
         else if (now != was) say(!now ? T("You can only watch now", "Agora você só pode assistir") : T("You can use now: ", "Agora você pode usar: ") + names_of(now));
         if (!facts["barred"].toBool()) barred = false;
         if (const bool q = facts["asks"].toBool(); q != asks) asks = q, tip->hide(), still_asks();
+        if (const bool q = facts["wait"].toBool(); waits.exchange(q) != q) { // that person does something, or not any more
+            if (std::exchange(told_wait, false)) tip->hide(), still_asks();
+            hidden.invalidate(), dress(), drawn = draws(), update();
+        }
         if (now & control::Pad && !facts["pads"].toBool() && (first || !(was & control::Pad))) say(T("Controllers do not work on that PC yet", "Controles ainda não funcionam nesse PC"), 5000);
         look();
+    }
+    void tried() // it does nothing there now
+    {
+        if (!waits || ended || std::exchange(told_wait, true)) return;
+        say(T("%1 is using that PC now. You go on 3 seconds after they stop.", "%1 está mexendo nesse PC agora. Você continua 3 segundos depois que parar.").arg(who), 600000);
     }
     void still_asks() { if (asks && !ended) say(T("The desktop of that PC asks for the permission again. Somebody there has to answer.", "O ambiente desse PC está pedindo a permissão de novo. Alguém lá precisa responder."), 600000); }
     static QString names_of(int bits)
@@ -605,7 +623,7 @@ public:
         if (out) return;
         aim(e->position());
         // hidden there although I move it: this is a game
-        if (!p.apart || p.seen || !e->buttons().testFlag(Qt::NoButton)) return hidden.invalidate();
+        if (waits || !p.apart || p.seen || !e->buttons().testFlag(Qt::NoButton)) return hidden.invalidate();
         if (!hidden.isValid()) hidden.start();
         else if (hidden.elapsed() > 250 + qBound(0, person()["ms"].toInt(), 500) && !by_hand) game(true, true);
     }
@@ -617,7 +635,7 @@ public:
         e->accept();
         if (!holds || !(may & control::Mouse) || beside(e->position())) return;
         if (!game_) aim(e->position());
-        j->wire->say16('w', qBound(-1200, -e->angleDelta().x(), 1200), qBound(-1200, -e->angleDelta().y(), 1200));
+        tried(), j->wire->say16('w', qBound(-1200, -e->angleDelta().x(), 1200), qBound(-1200, -e->angleDelta().y(), 1200));
     }
     void contextMenuEvent(QContextMenuEvent *e) override { e->accept(); }
 
@@ -628,6 +646,7 @@ private:
     QWindow *of = nullptr;          // the window that it holds
     std::atomic<int> may{0};
     std::atomic<bool> holds{false};
+    std::atomic<bool> waits{false}; // whoever sits there does something, and I do nothing
     std::atomic<int> many{0};       // screens there
     int shows = 0;                  // the one that is seen
     QElapsedTimer wish;             // since another one was asked for, until it is there
@@ -636,7 +655,7 @@ private:
     control::PadState pads_now[control::PadsMost];
     unsigned buttons = 0;
     std::atomic<bool> game_{false};
-    bool locked = false, by_itself = false, by_hand = false, others = false, drawn = false, barred = false, asks = false, out = false; // out: the mouse is beside the picture
+    bool locked = false, by_itself = false, by_hand = false, others = false, drawn = false, barred = false, asks = false, told_wait = false, out = false; // out: the mouse is beside the picture
     Qt::KeyboardModifiers seen;     // of Ctrl, Shift, Alt and the key of the system, those that the desktop here confirmed
     QTimer held;                    // looks at them while one is held
     QPointF sent{.5, .5}, rest_;    // where I put the mouse there; what is left of a movement, with that lock
@@ -656,7 +675,7 @@ private:
     // part of that PC. Near it an edge is meant, and so it is while a button is held.
     bool beside(QPointF at) const { return !alone && !game_ && !buttons && !area().adjusted(-16, -16, 16, 16).contains(at); }
     // The pointer is drawn in the picture while it is not the one of this mouse.
-    bool draws() const { return p.apart && p.seen && !(holds && may & control::Mouse && !others && !out && underMouse()); }
+    bool draws() const { return p.apart && p.seen && (waits || !(holds && may & control::Mouse && !others && !out && underMouse())); }
     double scale() const { const QRectF r = area(); return wide > 0 ? r.width() / wide : 1 / devicePixelRatioF(); } // points here for each one there
     QRect spot(const Capture::Pointer &q) const
     {
@@ -698,7 +717,8 @@ private:
         // the last point here is the last one there: corners and edges do things
         sent = {qBound(0., (at.x() - r.x()) / qMax(1., r.width() - 1), 1.), qBound(0., (at.y() - r.y()) / qMax(1., r.height() - 1), 1.)};
         went = now_ms(), j->wire->say16('m', int(std::lround(sent.x() * 65535)), int(std::lround(sent.y() * 65535)));
-        if (std::exchange(others, false) || drawn) drawn = false, dress(), update();
+        if (waits) others = true; // the pointer there is of somebody else, until I move it again
+        else if (std::exchange(others, false) || drawn) drawn = false, dress(), update();
     }
     void to_middle()
     {
@@ -724,6 +744,7 @@ private:
         if (on && !hasFocus()) setFocus(Qt::MouseFocusReason);
         if (n > 4 || !holds || !(may & control::Mouse) || (!on && !(buttons >> n & 1))) return;
         if (!game_) aim(e->position());
+        if (on) tried();
         buttons = on ? buttons | 1u << n : buttons & ~(1u << n), j->wire->say('b', n, on);
     }
     // the pointer here looks like the one there, and as large as it is in the picture
@@ -731,6 +752,7 @@ private:
     {
         const bool me = holds && may & control::Mouse;
         if (ended || !me || (out && !game_)) return setCursor(Qt::ArrowCursor);
+        if (waits && !game_) return setCursor(Qt::ForbiddenCursor);
         if (game_ || (p.apart && !p.seen)) return setCursor(Qt::BlankCursor);
         if (!p.apart) return setCursor(dot()); // that one is in the picture already
         if (p.image.isNull()) return setCursor(Qt::ArrowCursor);
@@ -782,8 +804,8 @@ public:
     {
         const QString nm = called(friend_of(c->s, id));
         auto *q = new SureDialog(this, T("Remote access", "Acesso remoto"), T("Let %1 use this PC at any time?", "Deixar %1 usar este PC a qualquer hora?").arg(nm),
-            T("Nobody will ask you again, not even when you are away from the PC. With the mouse and the keyboard, %1 can do here all that you can: open, change and delete.\n\nOnly for somebody you would leave alone at this PC. You can turn it off at any time.",
-              "Ninguém vai perguntar de novo, nem quando você estiver longe do PC. Com o mouse e o teclado, %1 pode fazer aqui tudo o que você pode: abrir, mudar e apagar.\n\nSó para quem você deixaria sozinho neste PC. Você pode desligar quando quiser.").arg(nm),
+            T("Nobody will ask you again, not even when you are away from the PC. With the mouse and the keyboard, %1 can do here all that you can: open, change and delete.\n\nOnly for somebody you would leave alone at this PC. You can turn it off at any time, and Ctrl+F3 at this PC does it at once.",
+              "Ninguém vai perguntar de novo, nem quando você estiver longe do PC. Com o mouse e o teclado, %1 pode fazer aqui tudo o que você pode: abrir, mudar e apagar.\n\nSó para quem você deixaria sozinho neste PC. Você pode desligar quando quiser, e o Ctrl+F3 neste PC desliga na hora.").arg(nm),
             T("Let in", "Deixar"), [this] {
                 const int b = remote::usual();
                 trust(b ? b : int(control::Mouse | control::Keys), true);

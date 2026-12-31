@@ -2,21 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A PC that is used from far away, against a friend with a hostile program:
-// whatever the bytes say, only what is allowed now happens, and nothing stays
-// pressed. Built with the sanitizers:
+// whatever the bytes say, only what is allowed now happens, nothing stays
+// pressed, and whoever sits at that PC comes first. Built with the sanitizers:
 // c++ -std=c++17 -g -fsanitize=address,undefined -o build/fuzz_remote tests/fuzz_remote.cpp
 #include "../src/control.h"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <thread>
 using namespace control;
 static std::mt19937 dice(20261230);
 static int roll(int n) { return int(dice() % unsigned(n)); }
-static int bad, may, keys, moves, pads;
+static int bad, may, keys, moves, pads, waited;
+static bool waiting; // somebody uses that PC now
 static void wrong(const char *what, int a = 0, int b = 0) { if (bad++ < 10) printf("FAIL %s  %d %d\n", what, a, b); }
 struct Strict : Hands {
     bool held[KeysMost] = {}, down[5] = {};
-    void need(int what) { if (!(may & what)) wrong("not allowed", what, may); }
+    void need(int what) { if (!(may & what)) wrong("not allowed", what, may); if (waiting) wrong("while somebody is there", what); }
     void at(double x, double y) override { need(Mouse), moves++; if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) wrong("outside the screen"); }
     void by(int dx, int dy) override { need(Mouse), moves++; if (abs(dx) > 32768 || abs(dy) > 32768) wrong("a leap", dx, dy); }
     void wheel(int dx, int dy) override { need(Mouse), moves++; if (abs(dx) > 1200 || abs(dy) > 1200) wrong("the wheel", dx, dy); }
@@ -60,6 +62,53 @@ static Plugs *plugs;
 PadsOut *PadsOut::make(Shake) { return roll(50) ? plugs = new Plugs : nullptr; }
 bool PadsOut::possible() { return true; }
 
+// Whoever sits there touches something, holds a controller, and is still again.
+// This one measures the time, with two of these PCs at once.
+struct Lines : Hands { // what happened, one letter for each
+    std::string all;
+    void at(double, double) override { all += 'm'; }
+    void by(int, int) override { all += 'd'; }
+    void wheel(int, int) override { all += 'w'; }
+    void button(int, bool on) override { all += on ? 'B' : 'b'; }
+    void key(int, bool on, bool) override { all += on ? 'K' : 'k'; }
+};
+static void patience()
+{
+    Puppet p, q;
+    auto a = std::make_shared<Lines>(), b = std::make_shared<Lines>();
+    p.use(a), q.use(b), p.allow(All), q.allow(All), may = All;
+    auto send = [](Puppet &x, std::vector<uint8_t> m) { x.feed(m.data(), m.size(), [](char) {}); };
+    auto is = [](const char *what, const std::shared_ptr<Lines> &l, const char *want) { if (l->all != want) bad++, printf("FAIL %s: %s, not %s\n", what, l->all.c_str(), want); l->all.clear(); };
+    auto rest = [t = std::chrono::steady_clock::now()](int ms) { std::this_thread::sleep_until(t + std::chrono::milliseconds(ms)); };
+    const std::vector<uint8_t> down = {'k', 0, 30, 1}, held = {'k', 0, 30, 2}, up = {'k', 0, 30, 0}, press = {'b', 0, 1}, let = {'b', 0, 0}, move = {'m', 1, 2, 3, 4}, by = {'d', 0, 1, 0, 1}, wheel = {'w', 0, 0, 0, 120};
+    PadState hand, idle;
+    idle.on = hand.on = true, idle.lx = 5000, hand.lx = 20000;
+    if (idle.still() != true || hand.still() || !PadState().still()) bad++, puts("FAIL a stick that is old");
+    send(p, down), send(p, press), send(p, move), is("before", a, "KBm");
+    if (!p.here() || p.waits() < 2900) bad++, puts("FAIL it waits");
+    is("what the friend held is let go", a, "kb");
+    for (auto &m : {held, up, let, move, by, wheel, down, press}) send(p, m);
+    is("nothing of it counts", a, "");
+    if (q.here(1, idle) || q.waits()) bad++, puts("FAIL a controller on the table");
+    send(q, down), is("so it goes on", b, "K");
+    if (!q.here(1, hand) || q.here(1, hand)) bad++, puts("FAIL a controller in the hand");
+    is("that one lets go too", b, "k");
+    rest(2000), send(p, move), send(q, move);
+    if (p.here()) bad++, puts("FAIL it was waiting already");
+    rest(4700), send(p, move), send(q, move), is("three seconds after the last time, not the first", a, ""), is("as long as the stick is held", b, "");
+    if (q.here(1, idle)) bad++, puts("FAIL let go of, and still waiting");
+    rest(5200), send(p, held), send(p, up), send(p, move), send(q, move), is("then the friend goes on, and presses again", a, "m"), is("three seconds after the stick", b, "");
+    rest(7400), send(q, move), is("not yet", b, "");
+    rest(7900), send(q, move), send(q, down), is("now", b, "mK");
+    q.here(), q.go_on(), b->all.clear(), send(q, down), is("turned off", b, "K");
+    if (Puppet::their_alarm()) bad++, puts("FAIL whose keys");
+    send(q, {'k', 0, AlarmKey, 1});
+    if (!Puppet::their_alarm()) bad++, puts("FAIL the friend pressed it");
+    p.here(), send(p, {'k', 0, AlarmKey, 1});
+    p.use(nullptr), q.use(nullptr), may = 0;
+    printf("%s whoever sits there comes first, and three seconds are three seconds\n", bad ? "FAIL" : "PASS");
+}
+
 static std::vector<uint8_t> message() // most of them right, or nothing would get far
 {
     static const char kinds[] = "mdbwkkkkbggzsqapr";
@@ -73,10 +122,11 @@ static std::vector<uint8_t> message() // most of them right, or nothing would ge
 }
 int main()
 {
+    patience();
     int gone = 0, sent = 0;
     for (int round = 0; round < 5000 && !bad; round++) {
         auto s = std::make_shared<Strict>();
-        may = 0, plugs = nullptr;
+        may = 0, plugs = nullptr, waiting = false;
         Puppet p;
         p.screen = [](int n) { if (n < 0 || n > 255) wrong("screen", n); };
         p.quality = [](int h, int f, int q) { if (h < 0 || h > 65535 || f < 0 || f > 255 || q < 0 || q > 255) wrong("quality"); };
@@ -93,11 +143,18 @@ int main()
                 may |= now, p.allow(now), may = now;
                 if (!s->free(All & ~may) || (!(may & Pad) && plugs && !plugs->free())) wrong("held after it was taken back", may);
             }
+            if (!roll(12)) {
+                PadState held;
+                held.on = true, held.lt = uint8_t(roll(256));
+                waiting = false, roll(3) ? void(p.here()) : void(p.here(roll(PadsMost), held)), waiting = p.waits(), waited += waiting;
+                if (waiting && !s->free(Mouse | Keys)) wrong("held while somebody is there");
+            } else if (waiting && !roll(4)) p.go_on(), waiting = false;
             if (!roll(60)) p.release(), s->free(All) ? void() : wrong("held after letting go");
             if (!roll(80)) { p.use(nullptr); if (!s->free(All)) wrong("held in a screen that is gone"); s = std::make_shared<Strict>(), p.use(s); }
         }
     }
-    printf("%s %d messages: %d keys, %d of the mouse, %d of the controllers, %d connections ended\n", bad || !keys || !moves || !pads || !gone ? "FAIL" : "PASS", sent, keys, moves, pads, gone);
+    waiting = false;
+    printf("%s %d messages: %d keys, %d of the mouse, %d of the controllers, %d connections ended, waited %d times\n", bad || !keys || !moves || !pads || !gone || !waited ? "FAIL" : "PASS", sent, keys, moves, pads, gone, waited);
     // the image of the pointer: what goes in comes out, and nonsense stays inside its size
     int right = 0, refused = 0;
     for (int round = 0; round < 20000; round++) {

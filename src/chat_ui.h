@@ -732,18 +732,23 @@ public:
         int can = 0;                   // what may be used
         bool heard = false;            // the sound of this PC goes there
         bool asks = false;             // the desktop wants to hear a yes again
+        std::atomic<bool> first{true}; // whoever sits here comes before the friend
+        bool waits = false;            // and is doing something now, as the friend was told
+        QTimer quiet;                  // looks whether that is over
         Capture::Want want;
         std::shared_ptr<Capture> from, next; // as those of my own screen
         std::shared_ptr<ScreenJob> job = std::make_shared<ScreenJob>();
         std::unique_ptr<Hearing> ear;
         std::unique_ptr<QWidget> sign;  // over everything, see Presence
         std::unique_ptr<Awake> awake;
+        std::unique_ptr<control::Owner> owner;  // these two say what that person does
+        std::unique_ptr<control::PadsIn> pads;
         Serve() : ear(Hearing::make())
         {
-            job->puppet = std::make_shared<control::Puppet>();
+            quiet.setSingleShot(true), job->puppet = std::make_shared<control::Puppet>();
             ear->out = [j = job.get()](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); };
         }
-        ~Serve() { job->stop = true, job->puppet->allow(0), job->shows({}), ear.reset(); }
+        ~Serve() { owner.reset(), pads.reset(), job->stop = true, job->puppet->allow(0), job->shows({}), ear.reset(); }
         void hear() // the talk apps bring the voice of the friend back: without them, where the system can
         {
             QString why;
@@ -760,8 +765,9 @@ public:
     }
     void ask_serve(const QString &peer, const ItemP &i, QWidget *over); // a friend asks for this one: what may be used
     void ask_serving(QWidget *over);                                    // the same, while it goes on
-    void serve(const QString &peer, const ItemP &i, int can, bool sound);
+    void serve(const QString &peer, const ItemP &i, int can, bool sound, bool first);
     void unserve(const QString &why = {});
+    void comes_first(bool yes);                                         // whoever sits here, before the friend
     void settle(std::function<void(QString)> done);                     // the question of the desktop, now and not when the friend comes in
     std::shared_ptr<Capture> settling;
     struct Watching { QString net, key; std::shared_ptr<ScreenJob> job; QPointer<QWidget> view; bool opened = false; };
@@ -791,6 +797,7 @@ private:
     void show_this(const Capture::Want &w);
     void bring(bool again);
     void tell_facts();
+    void waiting();
     void use(const QString &peer, const ItemP &i, quint32 to, quint16 port, const QByteArray &token);
     static void run_away(Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); } // they end in the thread of the interface
     void tell_group();
@@ -1085,7 +1092,7 @@ inline void Chats::said(const QJsonObject &o)
     }
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
     changed(peer, i);
-    if (!i->mine && i->state == "wait" && i->remote > "0" && !i->job) serve(peer, i, i->remote.toInt(), remote::file().value("remote/sound", true).toBool()); // the person said yes to this friend long ago
+    if (!i->mine && i->state == "wait" && i->remote > "0" && !i->job) serve(peer, i, i->remote.toInt(), remote::file().value("remote/sound", true).toBool(), remote::first()); // the person said yes to this friend long ago
     leave();
 }
 static QString reason(int end)
@@ -1398,27 +1405,28 @@ inline void Chats::ask_serve(const QString &peer, const ItemP &i, QWidget *over)
     if (serving) return complain(peer, T("Somebody is using this PC already.", "Alguém já está usando este PC."));
     if (uses(peer)) return complain(peer, T("You are using the PC of this friend now. Leave it first.", "Você está usando o PC deste amigo agora. Saia dele antes."));
     if (!Capture::possible(&why)) return complain(peer, why);
-    auto *d = new ControlDialog(over, called(friend_of(s, peer)), remote::usual(), remote::file().value("remote/sound", true).toBool(), false);
+    auto *d = new ControlDialog(over, called(friend_of(s, peer)), remote::usual(), remote::file().value("remote/sound", true).toBool(), remote::first(), false);
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
-    d->go = [this, peer, i](int can, bool sound) { serve(peer, i, can, sound); };
+    d->go = [this, peer, i](int can, bool sound, bool first) { serve(peer, i, can, sound, first); };
     connect(s, &Service::changed, d, [d, i] { if (i->state != "wait") d->reject(); }); // the friend gave up meanwhile
     d->open();
 }
 inline void Chats::ask_serving(QWidget *over)
 {
     if (!serving) return;
-    auto *d = new ControlDialog(over, called(friend_of(s, serving->peer)), serving->can, serving->heard, true);
+    auto *d = new ControlDialog(over, called(friend_of(s, serving->peer)), serving->can, serving->heard, serving->first, true);
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
-    d->go = [this, i = serving->item](int can, bool sound) {
+    d->go = [this, i = serving->item](int can, bool sound, bool first) {
         if (!serving || serving->item != i) return;
         serving->can = can, serving->job->puppet->allow(can);
+        if (serving->first != first) comes_first(first);
         if (std::exchange(serving->heard, sound) != sound) serving->hear();
         tell_facts(), emit s->changed();
     };
     connect(s, &Service::changed, d, [this, d, i = serving->item] { if (!serving || serving->item != i) d->reject(); });
     d->open();
 }
-inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool sound)
+inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool sound, bool first)
 {
     if (i->state != "wait" || i->job) return;
     if (serving || uses(peer)) return void(s->send(order("drop", peer, i))); // one at a time
@@ -1447,8 +1455,42 @@ inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool soun
     };
     p->screen = [wish, soon](int n) { wish->screen = n, soon(); };
     p->quality = [wish, soon](int height, int fps, int share) { wish->height = height, wish->fps = fps, wish->share = share, soon(); };
+    // Whoever sits here, from the threads that look at it. The key that throws the
+    // friend out works at once, whatever the window is doing.
+    QObject::connect(&v.quiet, &QTimer::timeout, &v.quiet, [this] { waiting(); });
+    v.owner.reset(control::Owner::make([this, x = &v, w = std::weak_ptr<ScreenJob>(v.job)](bool alarm) {
+        if (alarm) x->job->stop = true, x->job->puppet->allow(0);
+        else if (!x->first || !x->job->puppet->here()) return;
+        QMetaObject::invokeMethod(qApp, [this, alarm, w] {
+            auto j = w.lock();
+            if (!j || !serving || serving->job != j) return;
+            if (!alarm) return waiting();
+            s->send("out " + serving->peer), unserve(); // the icon says it, also with no window open
+        }, Qt::QueuedConnection);
+    }));
+    comes_first(first);
+    if (control::Owner::possible()) QTimer::singleShot(8000, this, [this, w = std::weak_ptr<ScreenJob>(v.job)] { // the dialog promised it
+        auto j = w.lock();
+        if (j && serving && serving->job == j && !serving->owner->sees()) complain(serving->peer, T("Elo cannot notice your mouse and your keyboard on this PC. Your friend does not wait, and Ctrl+F3 does nothing. Stop ends it.", "Neste PC o Elo não consegue notar o seu mouse nem o seu teclado. O seu amigo não espera, e o Ctrl+F3 não funciona. O botão Parar encerra."));
+    });
     emit s->changed();
     bring(false);
+}
+inline void Chats::comes_first(bool yes)
+{
+    auto &v = *serving;
+    v.first = yes, v.pads.reset();
+    if (yes) v.pads.reset(control::PadsIn::make([this, p = v.job->puppet](int n, const control::PadState &now) { if (p->here(n, now)) QMetaObject::invokeMethod(qApp, [this] { waiting(); }, Qt::QueuedConnection); }));
+    else v.job->puppet->go_on();
+    waiting();
+}
+// the friend waits, or not any more: only that is news there
+inline void Chats::waiting()
+{
+    if (!serving) return;
+    const int ms = serving->job->puppet->waits();
+    if (ms) serving->quiet.start(ms);
+    if (std::exchange(serving->waits, ms > 0) != (ms > 0)) tell_facts();
 }
 // The screen, and with it the mouse and the keyboard. again: the screens of this
 // PC changed, and this one goes on in the place of the other.
@@ -1489,7 +1531,7 @@ inline void Chats::tell_facts()
     QJsonArray shapes;
     for (QSize z : v.from->screens()) shapes.append(QJsonArray{z.width(), z.height()});
     QJsonObject o{{"can", v.from->hands() ? v.can : v.can & control::Pad}, {"screens", shapes}, {"screen", v.from->screen()}, {"pads", control::PadsOut::possible()}, {"barred", v.from->barred()},
-                  {"height", v.job->height.load()}, {"fps", v.job->fps.load()}, {"share", v.job->share.load()}, {"sound", v.heard}, {"asks", v.asks}};
+                  {"height", v.job->height.load()}, {"fps", v.job->fps.load()}, {"share", v.job->share.load()}, {"sound", v.heard}, {"asks", v.asks}, {"wait", v.waits}};
     v.job->state(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 inline void Chats::unserve(const QString &why)

@@ -347,7 +347,8 @@ def qmp(*cmds):
         f.write(json.dumps(c) + '\n'); f.flush()
         while 'return' not in (r := json.loads(f.readline())) and 'error' not in r: pass
     k.close(); return r
-def press_(k): qmp({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': k}]}})
+def press_(*k): qmp({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': x} for x in k]}}) # all together
+def push_(x, y): qmp({'execute': 'input-send-event', 'arguments': {'events': [{'type': 'rel', 'data': {'axis': a, 'value': v}} for a, v in (('x', x), ('y', y))]}}) # the mouse of this machine
 def screen(name): qmp({'execute': 'screendump', 'arguments': {'filename': f'{WORK}/{name}.png', 'format': 'png'}})
 def joins():
     """Windows as the owner: an invitation for one friend, the photo before the yes, and the dialogs."""
@@ -422,7 +423,8 @@ def remote():
     person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray'); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt'); e = time.time() + 60 # the person may just be logging in
     while time.time() < e and (there('elo'), 'size' in win('Get-Content C:/testes/seen.txt', ok=False)) != ('1', True): time.sleep(2); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt') if there('wintool') == '0' else None; person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray') if there('elo') == '0' else None
     result('only the icon is there', (there('elo'), there('elo-window')) == ('1', '0')); d = f'{T}/guest'; os.makedirs(d, exist_ok=True)
-    g = sp.Popen(f'exec ip netns exec pa env -u DISPLAY -u WAYLAND_DISPLAY DRIVES=1 ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d} XDG_CONFIG_HOME={d} QT_QPA_PLATFORM=offscreen {BUILD}/t_remote {T}/a.sock guest {d}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    guest = lambda n: sp.Popen(f'exec ip netns exec pa env -u DISPLAY -u WAYLAND_DISPLAY DRIVES={n} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d} XDG_CONFIG_HOME={d} QT_QPA_PLATFORM=offscreen {BUILD}/t_remote {T}/a.sock guest {d}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    g = guest(1)
     for x in g.stdout:
         print(x, end='', flush=True)
         if 'with nobody there' in x: time.sleep(.8); screen(KIND + '-remote') # the sign says who is there
@@ -436,6 +438,19 @@ def remote():
     result('the mouse went where the friend moved it', all(near(*p) for p in ((.5, .5), (.1, .2), (1, 1), (0, 0), (.25, .75))), f'{w} x {h}: {at}')
     result('two buttons, the wheel and the keys', rest[:14] == ['left 1', 'left 0', 'right 1', 'right 0', 'wheel -120', 'key 1e 1', 'key 1e 0', 'key 14b 1', 'key 14b 0', 'key 145 1', 'key 145 0', 'key 1c 1', 'key 1c 0', 'key 11 1'], str(rest))
     held.append(down()); result('nothing stays pressed', held == ['57 end', 'end'], str(held))
+    # somebody sits there too, with a mouse and a keyboard, and comes first
+    g, n, held = guest(2), len(l), []
+    for x in g.stdout:
+        print(x, end='', flush=True)
+        if 'moves the mouse' in x: held.append(down()); push_(30, 10); time.sleep(.5); held.append(down())
+        if 'presses Ctrl and F3' in x: press_('ctrl', 'f3'); time.sleep(1); screen(KIND + '-remote-out')
+    result('the friend waited, and was thrown out', g.wait(60) == 0)
+    l = win('Get-Content C:/testes/seen.txt').strip().split('\n')[n:]; at = [tuple(map(int, x.split()[1:])) for x in l if x.startswith('at ')]; order = [l.index(x) if x in l else -1 for x in ('key 11 1', 'key 11 0', 'key 20 1', 'key 20 0')]
+    result('what the friend held was let go when the mouse there moved', held == ['57 end', 'end'], str(held))
+    result('and nothing counted until three seconds later', -1 < order[0] < order[1] < order[2] < order[3] and 'key 1f 1' not in l and near(.6, .6) and not near(.7, .7), f'{order} {[x for x in l if x[:2] != "at"]} {at[-6:]}')
+    asks = lambda: st('b')['peers'][0]['trust'] == 0 and not st('a')['peers'][0]['lets']; e = time.time() + 10
+    while time.time() < e and not asks(): time.sleep(.5)
+    result('that friend has to ask from now on', asks() and down() == 'end')
     e = time.time() + 25
     while time.time() < e and there('elo-window') != '0': time.sleep(1)
     result('the window that nobody saw is gone', (there('elo'), there('elo-window')) == ('1', '0')); win('Get-Process wintool,elo -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False)

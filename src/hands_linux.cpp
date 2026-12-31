@@ -3,7 +3,7 @@
 //
 // Using a PC from far away, the part of Linux that is not in the portal of
 // capture_linux.cpp: a mouse and a keyboard where the desktop has no such
-// portal, the pointer held in its place, and the controllers.
+// portal, the pointer held in its place, the controllers, and whoever sits here.
 #include "capture.h"
 #include "wayland.h"
 #include <QGuiApplication>
@@ -24,6 +24,8 @@
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 using namespace control;
 
@@ -695,3 +697,49 @@ public:
     }
 };
 PadsIn *PadsIn::make(News news) { return new LinuxPadsIn(std::move(news)); }
+
+// -------------------------------------------------------- whoever sits at this PC
+// Wayland shows the mouse and the keyboard only to the window in front. A small
+// service may look at them, and says when somebody touched one: see owner.c.
+class LinuxOwner : public Owner {
+    const Did did;
+    std::thread work;
+    std::atomic<bool> stop{false}, looks{false};
+    int bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    static std::string place() { const char *p = getenv("ELO_OWNER"); return p ? p : "/run/elo/owner.sock"; }
+    static int call()
+    {
+        const std::string p = place();
+        sockaddr_un a{};
+        const int fd = p.size() < sizeof a.sun_path ? ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0) : -1;
+        a.sun_family = AF_UNIX, memcpy(a.sun_path, p.c_str(), std::min(p.size(), sizeof a.sun_path - 1));
+        if (fd < 0 || !::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a)) return fd;
+        return ::close(fd), -1;
+    }
+    void run()
+    {
+        int fd = -1;
+        for (int64_t next = 0; !stop;) {
+            if (fd < 0 && ms_now() >= next) fd = call(), next = ms_now() + 3000;
+            pollfd p[2] = {{bell, POLLIN, 0}, {fd, POLLIN, 0}}; // -1 is left out
+            if (poll(p, 2, fd < 0 ? int(std::max<int64_t>(1, next - ms_now())) : -1) <= 0 || !p[1].revents) continue;
+            char b[64];
+            const ssize_t n = ::read(fd, b, sizeof b);
+            if (n <= 0) { ::close(fd), fd = -1, looks = false; continue; } // it is tried again
+            bool any = false, alarm = false;
+            for (ssize_t i = 0; i < n; i++) {
+                if (b[i] == 'r' || b[i] == 'n') looks = b[i] == 'r';
+                any |= b[i] == 't' || b[i] == '!', alarm |= b[i] == '!';
+            }
+            if (any) did(alarm);
+        }
+        if (fd >= 0) ::close(fd);
+    }
+public:
+    explicit LinuxOwner(Did f) : did(std::move(f)) { work = std::thread([this] { run(); }); }
+    ~LinuxOwner() override { stop = true, eventfd_write(bell, 1), work.join(), ::close(bell); }
+    bool sees() const override { return looks; }
+    static bool there() { return !access(place().c_str(), F_OK); }
+};
+Owner *Owner::make(Did did) { return new LinuxOwner(std::move(did)); }
+bool Owner::possible() { return LinuxOwner::there(); }
