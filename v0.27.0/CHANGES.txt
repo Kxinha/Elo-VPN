@@ -1,0 +1,6 @@
+Remote access on Windows: you can ask for access as administrator. Your friend accepts, Windows asks them once, and from the start you can click Yes when Windows asks for a permission, and use programs that run as administrator. Before, only somebody at that PC could. Click the screen with the arrow in the chat, or right click the friend.
+Your friend can also give it or take it back while you are connected, with Change, or allow it at any time in the Properties. The lock screen and its password stay with whoever sits at the PC. This needs the update on both PCs.
+The sign that says who is using the PC is now in the picture too, so you no longer click in it without seeing it. If you click Stop there, Elo asks first. The arrow hides the sign, and the red dot at the edge brings it back.
+When Windows asks something, or somebody locks that PC, Elo now says why the picture stands still.
+Fixed: on a small screen, the dialog that lets a friend use your PC could open with its buttons below the edge. The same could happen with invitations.
+If you come from 0.25.1 there is more, see 0.25.2 to 0.26.0: whoever sits at a PC comes before the friend who uses it, Ctrl+F3 throws that friend out, and friends find each other again after a router starts again.
