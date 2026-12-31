@@ -85,6 +85,15 @@ int main(int argc, char **argv)
         ok("joining ends without a tunnel", until([&] {
             return (!pending || !pending->isVisible()) && b.s->now["nets"].toArray().first().toObject()["state"] == "member";
         }) && !b.s->now["peers"].toArray().first().toObject()["up"].toBool());
+        // the owner has another address later on: an invitation to the same network brings it, and says so
+        b.join->click();
+        auto *k = dialog<JoinDialog>(b);
+        if (!k) return 1;
+        QString again;
+        a.s->send("invite " + a.s->now["nets"].toArray().first().toObject()["id"].toString() + " " + b.s->now["code"].toString(), [&](const QString &e) { again = e.isEmpty() ? a.s->made : e; });
+        ok("the owner can invite who is in already", until([&] { return again.startsWith("elo-"); }));
+        k->inv->setText(again), k->join->click();
+        ok("and the friend reads what that did", until([&] { return k->msg->isVisible() && k->msg->text().contains("new address"); }) && k->two->isVisible() && !k->three->isVisible());
         return bad;
     }
     ok("with the photo", until([&] { return !i->face->image.isNull() && i->face->image.pixelColor(48, 48) == Qt::red; }, 12000));
@@ -196,12 +205,12 @@ int main(int argc, char **argv)
         auto down = [&](const char *hint, bool six, const char *nat = "easy") { return QJsonObject{{"up", false}, {"via", ""}, {"ms", -1}, {"hint", hint}, {"net6", six}, {"nat", nat}, {"tried", ways}}; };
         ok("direct: a green dot, and nothing to explain", green() > 20 && yellow() < 10 && line("why").isEmpty() && help().isEmpty());
         const int plain = fr->height();
-        shows(relay);
+        shows(relay, {{"port", 25612}}); // the text has this port too
         ok("relay: a yellow dot, not the green one", yellow() > 20 && green() < 10);
         QLabel *why = fr->val["why"];
         ok("Properties grows, and nothing of the reason is cut", fr->height() > plain && why->height() >= why->heightForWidth(why->width()));
         ok("relay: whose Internet, and that no port answered", line("via").contains("Internet of Ana") && line("why").contains("No direct method worked") && line("why").contains("No port answered"));
-        ok("relay: the ways that were tried, and no other", help().contains("IPv6") && help().contains("hole punching") && help().contains("TCP") && !help().contains("256"));
+        ok("relay: the ways that were tried, and no other", help().contains("IPv6") && help().contains("hole punching") && help().contains("TCP") && !help().contains("256 UDP"));
         QJsonObject other = relay;
         other["answered"] = true, shows(other);
         ok("relay: a port that answered is not denied", line("why").contains("A port answered") && !help().contains("No port"));

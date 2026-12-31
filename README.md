@@ -55,7 +55,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.2/elo-vpn-0.25.2-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.2/elo-vpn-0.25.2-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.2).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/elo-vpn-0.25.3-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/elo-vpn-0.25.3-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.3).
 
 | System | Version installed |
 |---|---|
@@ -63,13 +63,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.25.2-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.25.3-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.25.2-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.25.3-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -81,11 +81,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.25.2 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.25.3 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.25.2) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.2).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.25.3) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.3).
 
 | Package | Tested on |
 |---|---|
@@ -388,10 +388,10 @@ Most homes sit behind a router, and many behind a second one at the provider (CG
 | 2 | Local network, through the router | Both PCs are in the same house and cannot see each other: a Wi-Fi that isolates its devices, or a virtual machine on macvtap and its host |
 | 3 | Direct IPv6 | Both have IPv6. There is no address translation to get around |
 | 4 | IPv6 through UDP port 500 | Routers that block IPv6 calls but let IKE through |
-| 5 | Port opened by the router (PCP, NAT-PMP, UPnP) | The router accepts requests to open a port |
+| 5 | Port opened by the router (PCP, NAT-PMP, UPnP), or by you | The router accepts requests to open a port, or you opened the UDP port of Elo in it by hand |
 | 6 | UDP hole punching, IPv4 | The usual case, also behind CGNAT |
 | 7 | Port prediction | A router that changes ports in a regular order |
-| 8 | 256 ports against guesses | One of the two routers uses a random port for every connection |
+| 8 | 256 ports against guesses | One of the two routers uses a random port for every connection, or gave a PC another port since the last time |
 | 9 | TCP hole punching | UDP is blocked in one of the networks |
 
 **Properties** of a friend has the line **Internet**, with what Elo knows about that network. The question mark beside it compares it with yours and says what that changes between you two:
@@ -404,7 +404,7 @@ Most homes sit behind a router, and many behind a second one at the provider (CG
 | hard NAT | Each server saw a different port, so the right one has to be guessed. Common on mobile Internet, CGNAT and company networks |
 | UDP blocked | No server answered over UDP, which nearly every direct method uses |
 
-The probes leave from the very port that WireGuard uses, so the opening they make in the router is the one that the traffic needs. In the lab a usual connection takes less than a second, TCP takes 1 to 4 seconds, and the many ports method about 15 to 30 seconds.
+The probes leave from the very port that WireGuard uses, so the opening they make in the router is the one that the traffic needs. In the lab a usual connection takes less than a second, TCP takes 1 to 4 seconds, and the many ports method about 5 to 30 seconds.
 
 **Through the router (2)** needs Elo 0.20.0 on both PCs, IPv4, and a router that hands the packets back. Some guest networks refuse that on purpose, and then the next method gets its turn. On Linux only the packets of Elo take that way, and on Windows it is a route to that one address, made only when it does not answer directly. Both disappear when they are no longer needed.
 
@@ -539,7 +539,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.2/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.2/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.3/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -558,7 +558,9 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
 - **Remote access** to a Linux PC needs Wayland. X11, which Cinnamon and XFCE use, can only be on the side of who controls. A desktop that lets no program move the mouse only shows its screen, and Elo says so. GNOME ends it when the screen locks. On labwc `Alt+Tab` stays on your PC, and the menu **Press there** sends it. Keys go by their place, so with different keyboard layouts the letters are those of the PC of your friend.
-- **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses. On Linux, a new temporary IPv6 address, which many homes get every day, does not interrupt anything: the connection stays on the old one, which is still valid. On Windows that is only so for the friends reached over another address.
+- **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same virtual addresses. On Linux, a new temporary IPv6 address, which many homes get every day, does not interrupt anything: the connection stays on the old one, which is still valid. On Windows that is only so for the friends reached over another address.
+- **When your router starts again** and gives you another address on the Internet, one friend who is still connected to you is enough: Elo notices the change in half a minute at most, that friend tells the others, and everybody is back. In the lab it took about 20 seconds. When only the port changed, as when a friend closes Elo and opens it again, two people find each other alone, in 5 to 20 seconds in the lab. After hours away it usually takes less than a minute, and sometimes a few. Both PCs need Elo 0.25.3 for that.
+- **When your address changes and no other friend is connected**, two people cannot find each other: the router of your friend only lets in who it already knows, and Elo asks no server where anybody is. Send your friend a new invitation to the same network. With the UDP port of Elo open in the router of one of you, by UPnP or by hand, it works without that. **Properties** of a connected friend shows that port of your PC as **Local**.
 - **If everybody in a network changes address while all are offline**, somebody has to be invited again.
 
 ## Command line
@@ -660,7 +662,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.25.2-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.25.3-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

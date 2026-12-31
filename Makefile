@@ -83,6 +83,10 @@ USER_FLAGS ?= -O2
 build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
+# and with ten minutes that last 20 seconds: a friend that comes back after hours
+build/t_waits: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
+	@mkdir -p build
+	$(CC) -D_GNU_SOURCE -DUSER_NET -DFRESH=20000 -DSLOW=12 -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
 build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_voice: tests/t_voice.cpp $(AUDIO) $(UI)
@@ -143,7 +147,7 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/voice.h src/e
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_remote build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_remote build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_waits build/t_window build/t_chat build/t_voice build/t_screen build/t_remote build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_remote build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
@@ -158,9 +162,9 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join
+	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join new_home
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast losing chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast losing chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted new_home new_port new_port_other new_port_late new_port_late_other new_port_many new_port_hours invite_again invite_new open_port power_cut
 clean:
 	rm -rf build
 .PHONY: all check clean

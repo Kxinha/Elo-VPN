@@ -1166,8 +1166,9 @@ public:
                 QJsonObject o = x.toObject();
                 if (o["state"] == "joining" && (found.isEmpty() || !before.contains(o["id"].toString()))) found = o["id"].toString();
             }
-            if (found.isEmpty()) return;
-            id = found, waiting = false, wait();
+            waiting = false;
+            if (found.isEmpty()) return say(T("You are already in this network. Elo now has the new address of its owner and is trying to connect.", "Você já está nesta rede. O Elo pegou o endereço novo do dono dela e está tentando conectar."), false);
+            id = found, wait();
         }
         if (id.isEmpty()) return put(mine, send, s->now["code"].toString());
         QJsonObject n = net(id);

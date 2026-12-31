@@ -8,7 +8,7 @@ e=$(realpath "$1") || exit 1
 cd "$(dirname "$0")" || exit 1
 export AS_ROOT=1 LIMIT=260
 ./run.sh "$e" "hard nat A" "hard nat B" "both easy" "ipv6 both" & first=$!
-LAB=lab2.py ./run.sh "$e" games return moved firewall bbr & second=$!
+LAB=lab2.py ./run.sh "$e" games return moved firewall bbr new_port new_port_other new_port_late_other new_port_many invite_again power_cut & second=$!
 status=0
 wait "$first" || status=1
 wait "$second" || status=1

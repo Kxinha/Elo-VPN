@@ -123,6 +123,63 @@ int main(void)
     ok("it answered and did not work: the clock goes on", says(q, 44900, "connecting") && says(q, 45000, "no_way"));
     gone(q), now += 3600000, t0 = now, q->state = S_TRY, q->moving = 1, search(q, 60000);
     ok("lost while it changed ways: trying again", says(q, 100, "connecting") && says(q, 29900, "connecting") && says(q, 30000, "waiting"));
+    /* Two PCs that cannot talk to each other have to search in the same moment.
+     * One lost the other long ago, and the other just opened Elo. */
+    static const struct { int64_t gone, most; } since[] = {{40000, 120000}, {3000000, 120000}, {4000000, 240000}, {80000000, 240000}, {90000000, 480000}, {900000000, 480000}};
+    static const uint8_t low[4] = {0x41, 0x7f, 0x2c, 0x50}, high[4] = {0x8c, 0x2b, 0x0f, 0x26};
+    int alone = 0, slow = 0, wrong = 0, busy = 0;
+    q->met = 0, now = 2000000000, *said = 0;
+    for (size_t i = 0; i < sizeof since / sizeof *since; i++) for (int64_t t = 1798670000000, last = t; t < 1798670000000 + 7200000; t += 500) {
+        memcpy(my_id, low, 4), memcpy(q->id, high, 4), q->since = now - since[i].gone;
+        strcpy(q->ver, i & 1 ? "0.25.3" : "0.25.1");
+        int64_t a = window(q, 0, t), then = a < 0 ? window(q, 0, t - a) : 0;
+        memcpy(my_id, high, 4), memcpy(q->id, low, 4), q->since = now - 40000;
+        int64_t b = window(q, 1, t);
+        if (a >= 0 && b < 0) alone++;
+        if (a >= 0) busy++, last = t;
+        if (t - last > since[i].most) slow++;
+        if (then < 0) wrong++;
+    }
+    ok("the turns of who waits are also turns of who comes back", !alone);
+    ok("two minutes at most, four after an hour, eight after a day", !slow);
+    ok("the next turn is when it says", !wrong);
+    ok("and most of the time it is quiet", busy < 6 * 14400 / 8);
+    int64_t half = 1798670420000; /* in a minute in ten, and the moment of these two is over */
+    q->since = now - 4000000, ok("the minute in ten only for an older Elo, or one that is not known", (strcpy(q->ver, "0.25.2"), !window(q, 0, half)) && (strcpy(q->ver, "0.26.0"), window(q, 0, half) < 0) && (strcpy(q->ver, "1.0.0"), window(q, 0, half) < 0) && (*q->ver = 0, !window(q, 0, half)));
+    /* with many away they take turns: so many at once and no more, and nobody is forgotten, also when only one minute in ten counts */
+    for (int i = 0; i < 40; i++) peers[i].used = 1, peers[i].state = S_SEARCH, peers[i].bridge = 0;
+    int most = 0, dry = 0, few = 0;
+    for (int h = 0; h < 2; h++) for (hard = h, away = 1; away <= 40; away++) for (int step = 1; step <= 10; step += 9) {
+        int had[40] = {0}, groups = (away + (h ? 2 : 7)) / (h ? 3 : 8);
+        for (int m = 0; m < 400; m++) {
+            int64_t t = 1798670400000 + 60000LL * m * step + 1234, n = 0;
+            for (int i = 0; i < away; i++) {
+                int64_t w = ports_wait(&peers[i], t);
+                if (!w) n++, had[i]++;
+                else if (w != 60000 - 1234) dry++;
+            }
+            if (n > most) most = (int)n;
+            if (!n) dry++;
+        }
+        for (int i = 0; i < away; i++) if (had[i] < 400 / groups * 2 / 3) few++;
+    }
+    ok("never the ports for more than eight friends at once", most == 8);
+    ok("and there is never a minute without", !dry);
+    ok("every friend gets its turns", !few);
+    hard = away = 0;
+    for (int i = 5; i < 40; i++) peers[i].used = 0;
+    q->since = now - 1000, ok("it begins at once", !window(q, 0, half + 25000));
+    /* another address of this PC, or of a friend: only what goes over IPv4 is in doubt */
+    struct card was = {.n = 1}, is = {.n = 1};
+    was.c[0].kind = is.c[0].kind = K_V4, ep_parse(&was.c[0].e, "5.5.5.5", 28000), ep_parse(&is.c[0].e, "5.5.5.5", 41000);
+    ok("another port is not another address", public_moved(&was, &is) == 1);
+    ep_parse(&is.c[0].e, "5.5.5.77", 28000), ok("another address is", public_moved(&was, &is) == 2);
+    is.n = 0, ok("no address says nothing", !public_moved(&was, &is));
+    q->state = S_UP, q->doubt = 0, q->bridge = q->over_tcp = 0, ep_parse(&q->cur, "2001:db8::2", 40000), way_doubt(q);
+    int six = !q->doubt;
+    ep_parse(&q->cur, "192.168.1.9", 40000), way_doubt(q), six &= !q->doubt, ep_parse(&q->cur, "6.6.6.6", 40000), way_doubt(q);
+    ok("IPv6 and the network at home go on, IPv4 has to prove itself", six && q->doubt == now + PROOF);
+    q->doubt = 0, q->state = S_SEARCH;
     /* the longest state there can be: everybody over a relay, with long names and every way tried */
     static struct photo face;
     memset(face.hex, 'f', 32);

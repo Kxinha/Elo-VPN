@@ -77,6 +77,10 @@
 #define KEEPALIVE 25
 #define PROOF 3000 /* how long a connection has to show that it goes on after an address of this PC changed */
 #define BRIDGE_HALF 1200 /* what one message of the bridge carries */
+#ifndef FRESH
+#define FRESH 600000 /* how long a side that just lost a friend, or got another address, keeps its many ports open: see window() */
+#define SLOW 250     /* and how often the other one guesses two of them, for as long as it takes: twice this time, or once for each friend that is away */
+#endif
 
 enum { S_SEARCH, S_TRY, S_UP };
 #ifndef _WIN32
@@ -86,7 +90,7 @@ enum { V_RAW, V_ALT, V_TCP, V_BRIDGE, V_MEET };
 
 /* A prediction and a random guess can reach the same address as an ordinary
  * probe. The friend echoes the transaction ID even on older versions. */
-enum { K_PREDICT = K_SEEN + 1, K_GUESS, K_ROAM, K_GATE, K_TCP, K_ANSWER };
+enum { K_PREDICT = K_SEEN + 1, K_GUESS, K_ROAM, K_GATE, K_TCP, K_ANSWER, K_OWN };
 /* The direct ways in the order of their turns, as the window hears of the ones that were tried. */
 static const struct { int kind; const char *name; } ways[] = {{K_LAN, "lan"}, {K_GATE, "router"}, {K_V6, "ipv6"}, {K_V6IKE, "ipv6-500"},
     {K_V4, "punch"}, {K_MAPPED, "mapped"}, {K_PREDICT, "predict"}, {K_GUESS, "ports"}, {K_TCP, "tcp"}};
@@ -132,7 +136,8 @@ struct peer {
     int w_ok;
     uint16_t alt;        /* hard NAT: the local port that got through */
     struct ep alt_ep;
-    int *alts, alt_at, list_at;
+    int alt_at, list_at;
+    int64_t alt_until, ports_until; /* until when it hears of that port again; and until when it may guess the many ports: see many_ports() */
     int relay, tc;       /* TCP mode and bridge: local socket towards WireGuard, connection */
     int carry, bridged;  /* its person agreed to carry packets for others (0.21.0); it understands packets that come that way (0.11.1) */
     int meets, knows, helps; /* it is a meeting point for others; it understands one (0.21.0); it can bring a new member in */
@@ -147,6 +152,7 @@ struct peer {
     int64_t begun;       /* since when the list says that it is trying: like since, but a way that answered and did not work does not begin it again */
     unsigned tried;      /* 1 << kind of each direct way tried since one worked, and K_ANSWER when a port did answer */
     int64_t retry_until; /* synchronize the next UDP and TCP attempts after a failed search */
+    int64_t hope;        /* until when this side is fresh again, however long the search already takes: see window() */
     uint32_t gate;       /* its address in the network at home, while the packets for it go to the router */
     uint16_t seq;
     struct half *halves;
@@ -230,6 +236,7 @@ static struct ep tcp_srv, local4, local6, was4, was6, mapped; /* was: the ones b
 static char map_how[16], pin_how[16], map_no[10]; /* how the router opened the port, or why it did not */
 static int pin_id;
 static struct ep tcp_seen;
+static int away; /* for how many friends a direct way is being looked for */
 static int64_t now, next_stun, next_helper, next_wg, next_push, idle_since, net_check, save_at;
 static char helper_buf[512];
 static int helper_closing;
@@ -830,13 +837,22 @@ static void cands_from_card(struct peer *p)
         struct ep e = p->card.c[i].e;
         cand_add(p, p->card.c[i].kind, &e);
         if (p->card.c[i].kind == K_V6) e.port = 500, cand_add(p, K_V6IKE, &e);
+        /* The STUN servers never see a port that somebody opened by hand in the
+         * router. It lets this PC in from anywhere, also after both got lost. */
+        if (p->card.c[i].kind == K_V4 && p->card.port && !(p->card.flags & F_NOUDP)) e.port = p->card.port, cand_add(p, K_OWN, &e);
     }
 }
-static void alts_close(struct peer *p, int keep)
+/* The many ports, the same ones for all friends. Most routers give each of them
+ * one port outside, whoever it calls. A provider that shares its addresses gives
+ * a home a thousand or two, and a home that used them all has no Internet. */
+static int pool[NALT], pool_open;
+static void ports_off(struct peer *p)
 {
-    if (!p->alts) return;
-    for (int i = 0; i < NALT; i++) if (p->alts[i] >= 0 && p->alts[i] != keep) close(p->alts[i]);
-    free(p->alts), p->alts = 0;
+    p->ports_until = 0;
+    if (!pool_open) return;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].ports_until > now) return;
+    for (int i = 0; i < NALT; i++) if (pool[i] >= 0) close(pool[i]);
+    pool_open = 0;
 }
 static void tcp_close(int i)
 {
@@ -984,6 +1000,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         if (p->state == S_SEARCH) p->turn = p->next_ping = now;
         else p->doubt = now + PROOF, p->asked = 0; /* it still has to prove that it works both ways */
     }
+    if (via == V_ALT && !wants_path(p)) return; /* open for somebody else: this one has its way already */
     if (b[4] == 1) {
         if (via == V_RAW && wants_path(p)) { /* the friend is just back: the best way first, also here */
             if (now - p->heard > 5000 && now - p->turn > 8000) p->turn = now, gate_tick(p);
@@ -1032,14 +1049,15 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         if (getsockname(arg, (void *)&s, &sl) || ep_from_sa(&l, &s)) return;
         p->alt_ep = *from;
         dbg("%s: got through from local port %d", p->card.name, l.port);
+        for (int i = 0; i < NALT; i++) if (pool[i] == arg) pool[i] = -1; /* the others may still need theirs */
+        ports_off(p);
 #ifdef USER_NET /* the tunnel goes on with this very socket */
         epoll_ctl(ep, EPOLL_CTL_DEL, arg, 0);
-        if ((p->alt_at = tun_alt(arg, &p->alt_ep)) < 0) return alts_close(p, -1);
-        alts_close(p, arg);
+        if ((p->alt_at = tun_alt(arg, &p->alt_ep)) < 0) { close(arg); return; }
 #else
-        alts_close(p, -1);
+        close(arg);
 #endif
-        p->alt = l.port;
+        p->alt = l.port, p->alt_until = now + 10000, p->next_alt = now + 300;
         firewall();
         if (p->bridge) tcp_close_peer(p);
         wg_path(p, &p->alt_ep, K_SEEN);
@@ -1298,6 +1316,19 @@ static void hello(struct peer *p)
     uint8_t b[1 + CARD_MAX] = {'H'};
     ctl_send(p, b, 1 + (size_t)card_pack(&me, b + 1));
 }
+/* one of the two has another public address: what goes over the old one has a moment to show that it still works */
+static void way_doubt(struct peer *p)
+{
+    if (p->state == S_UP && !p->bridge && !p->doubt && (p->over_tcp || (!p->cur.v6 && ep_public(&p->cur)))) p->doubt = now + PROOF, p->asked = 0;
+}
+/* 2: another public address, 1: only another port */
+static int public_moved(const struct card *a, const struct card *b)
+{
+    const struct ep *x = 0, *y = 0;
+    for (int i = 0; i < a->n; i++) if (a->c[i].kind == K_V4) x = &a->c[i].e;
+    for (int i = 0; i < b->n; i++) if (b->c[i].kind == K_V4) y = &b->c[i].e;
+    return !x || !y || ep_eq(x, y) ? 0 : ep_same_ip(x, y) ? 1 : 2;
+}
 static void make_card(void)
 {
     struct card c = {.port = port, .stamp = (uint32_t)(wall() / 1000)};
@@ -1325,6 +1356,13 @@ static void make_card(void)
     for (int i = 0; same && i < c.n; i++) same = c.c[i].kind == me.c[i].kind && ep_eq(&c.c[i].e, &me.c[i].e);
     if (same && have_card) return;
     if (c.stamp <= me.stamp) c.stamp = me.stamp + 1;
+    /* Another public address, most of the time a router that started again: what
+     * goes over the old one is over. No need to wait until the silence says so. */
+    int moved = have_card ? public_moved(&me, &c) : 0;
+    for (int i = 0; moved && i < MAX_PEERS; i++) if (peers[i].used) {
+        if (moved == 2) way_doubt(&peers[i]);
+        peers[i].hope = now + FRESH; /* who is looking for this PC calls the old port */
+    }
     me = c, have_card = 1;
     dirty = 1;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) hello(&peers[i]), ask_soon(&peers[i]);
@@ -1335,8 +1373,10 @@ static void stun_send(struct stun *s)
     memcpy(q + 8, s->txid, 12);
     raw_send(&s->srv, q, 20);
 }
-/* All pending confirmations share one short measurement on the usual socket.
- * Keep the last working addresses if no server answers. */
+/* Every server is asked again, in one short measurement on the usual socket: for
+ * a confirmation, and when one of them says that the address changed. What the
+ * others said before is then as old as that address. Keep the last working
+ * addresses if no server answers. */
 static int confirm_stun(void)
 {
     if (confirm_until) return 1;
@@ -1368,7 +1408,13 @@ static void on_stun(const uint8_t *b, int n)
                 for (int k = 0; k < (l == 20 ? 16 : 4); k++) e.a[k] ^= b[4 + k];
             }
             int changed = !s->ok || !ep_eq(&e, &s->seen);
+            if (changed && s->ok && hard && !udp_dead && ep_same_ip(&e, &s->seen)) return; /* another port each time: only the address is news */
+            int again = changed && s->ok && ready && !e.v6 && !confirm_until;
             s->ok = 1, s->seen = e;
+            if (again) { /* what the others said is old now */
+                for (int k = 0; k < nstun; k++) if (&stuns[k] != s && !stuns[k].srv.v6) stuns[k].ok = 0;
+                confirm_stun();
+            }
             if (confirm_until) confirm_got |= confirm_wait & (1u << (s - stuns));
             if (udp_dead) udp_dead = 0, changed = 1;
             if (changed && ready) card_dirty = 1;
@@ -1538,10 +1584,13 @@ static int watched(void)
 static void stun_tick(void)
 {
     if (now < next_stun) return;
-    if (ready) { /* keep the public port alive and notice when it changes */
-        int left = anyone(0) || watched();
-        next_stun = now + 20000;
-        if (left && !hard) for (int i = 0; i < nstun; i++) if (!stuns[i].srv.v6) { stun_send(&stuns[i]); break; }
+    if (ready) {
+        /* Keep the public port alive and notice when it changes. Also with
+         * everybody connected: a router that starts again is not seen from this
+         * PC, and the friends hear of the new address over whoever is still there. */
+        next_stun = now + (anyone(0) || watched() ? 20000 : 30000);
+        static int one; /* each time another one, should the first stop answering */
+        for (int i = 0; i < nstun; i++) if (!stuns[(one + i) % nstun].srv.v6) { stun_send(&stuns[one = (one + i) % nstun]), one++; break; }
         if (udp_dead) for (int i = 0; i < nstun; i++) stun_send(&stuns[i]);
         return;
     }
@@ -2043,11 +2092,12 @@ static int card_same(const struct card *a, const struct card *b);
 static int card_news(struct peer *x, const struct card *c, const struct peer *from)
 {
     if (c->stamp <= x->card.stamp || c->stamp > wall() / 1000 + 86400) return 0;
-    int same = card_same(c, &x->card);
+    int same = card_same(c, &x->card), moved = public_moved(c, &x->card) == 2;
     x->card = *c;
     if (!same) {
         cands_from_card(x), save_soon(), dirty = 1;
         if (is_on && x->state != S_UP && from != x) anew(x), x->bye = 0, search(x, 120000);
+        else if (is_on && moved && from != x) way_doubt(x);
     }
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && &peers[i] != x && &peers[i] != from && peers[i].state == S_UP && together(&peers[i], x)) send_card(&peers[i], x), ask_soon(&peers[i]);
@@ -2102,7 +2152,7 @@ static void peer_drop(struct peer *p)
     photo_forget(p), chat_forget(p->id), bridge_lost(p);
     if (p->state == S_UP) ctl_send(p, "B", 1), let_out(p);
     if (p->card.n && only_paused(p->card.pub)) spare_put(&p->card);
-    alts_close(p, -1), tcp_close_peer(p);
+    ports_off(p), tcp_close_peer(p);
     peer_kernel(p, 0);
     gate_hold(&p->gate, 0);
     int had = p->alt;
@@ -2715,7 +2765,13 @@ static const char *paste(const char *text)
     if (nl > NAME_MAX_LEN || n <= 50 + nl || card_unpack(&c, b + 50 + nl, n - 50 - nl)) return "code";
     struct net *t = net_by_key(b + 1);
     if (t && t->mine) return "own";
-    if (t && t->state == N_MEMBER) return "already";
+    if (t && t->state == N_MEMBER) { /* then what is new in it is where its owner is now */
+        struct peer *owner = memcmp(c.pub, t->owner, 32) ? 0 : by_pub(c.pub);
+        if (!owner || !is_on || owner->state == S_UP) return "already";
+        anew(owner), owner->bye = 0;
+        if (!card_news(owner, &c, 0)) search(owner, 120000);
+        return 0;
+    }
     if (t && t->state == N_PAUSED) return "paused";
     if (!memcmp(c.pub, pub, 32)) return "own";
     uint8_t id[4], mac[6];
@@ -2992,7 +3048,7 @@ static void wg_news(struct peer *p)
             p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
             p->retry_until = 0;
             if (!p->bridge) p->tried = 0;
-            alts_close(p, -1);
+            ports_off(p);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
             if (moved) return;
@@ -3010,7 +3066,7 @@ static void wg_news(struct peer *p)
         p->seen_up = p->rx_at;
         if (e->port && !p->over_tcp && !ep_eq(e, &p->cur)) { /* WireGuard followed the friend */
             int home = !e->v6 && e->a[0] == 127;
-            if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0, p->tried = 0;
+            if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), ports_off(p), p->quiet = now + 3000, p->had = 0, p->tried = 0;
             else if (home && !p->bridge) p->bridge = p->seen;
             p->cur = *e, p->cur_kind = K_ROAM, dirty = 1;
             /* the friend comes through the router: the straight way back may be shut */
@@ -3030,12 +3086,29 @@ static void wg_news(struct peer *p)
 }
 
 /* ---------------------------------------------------------- the search */
-/* 30 s in every minute, the same for both: from when they met, or by the clock */
-static int64_t window(const struct peer *p)
+/* Many ports against guesses, and who does what. A side is fresh for ten minutes:
+ * when it just lost the friend or opened Elo, when somebody asks for it, and when
+ * its own address or port changed. The fresh one is most likely the one that
+ * cannot be found, so it keeps its ports open all that time. Who waits for longer
+ * guesses slowly, for days if it has to, and needs no clock for that.
+ * The other way round, when the port of who waits is the new one, both have to act
+ * in the same moment, and each one knows alone when that is:
+ *   - in the first moment of a search: a friend that closes Elo and opens it
+ *     again begins at about the same time as this side;
+ *   - right after they met at a friend of both;
+ *   - in the first half of each minute of the clock while fresh; and later of one
+ *     minute in ten, for the versions before 0.25.3, which know nothing else;
+ *   - for a short moment that belongs to these two.
+ * 1: a short one now. 0: a long one now. Less than 0: how long until the next. */
+enum { TURN_FIRST = 35000, TURN_OWN = 8000, TURN_EVERY = 120000 };
+static int64_t window(const struct peer *p, int fresh, int64_t t)
 {
-    if (p->met && now - p->met < 30000) return 0;
-    int64_t m = wall() % 60000;
-    return m < 30000 ? 0 : 60000 - m;
+    int v[3] = {0}, old = sscanf(p->ver, "%d.%d.%d", v, v + 1, v + 2) != 3 || v[0] * 1000000 + v[1] * 1000 + v[2] < 25003;
+    int64_t gone = now - p->since, minute = fresh ? 60000 : 600000, own = TURN_EVERY * (gone < 3600000 ? 1 : gone < 86400000 ? 2 : 4);
+    int64_t a = t % minute, b = (t + (get32(my_id) ^ get32(p->id)) % TURN_EVERY) % own;
+    if (gone < TURN_FIRST || (p->met && now - p->met < 30000) || (a < 30000 && (fresh || old))) return 0;
+    if (b < TURN_OWN) return 1;
+    return (fresh || old) && a - minute > b - own ? a - minute : b - own;
 }
 static void spray(struct peer *p)
 {
@@ -3050,6 +3123,17 @@ static void spray(struct peer *p)
         probe(p, 1, p->guess_id, V_RAW, 0, &t);
     }
 }
+/* With many friends away they take turns, a minute each: a router that changes
+ * ports gives 256 of them for each friend, and any router keeps a list of who
+ * was called. 0: this one now, else how long until it may be the turn of it. */
+static int64_t ports_wait(const struct peer *p, int64_t t)
+{
+    int most = hard ? 3 : 8, before = 0, minute = (int)(t / 60000 % 100000000);
+    if (away <= most) return 0;
+    for (const struct peer *q = peers; q < p; q++) before += q->used && wants_path(q);
+    /* fair also when only one minute in ten counts: then the tens go on, one by one */
+    return before / most == (minute / 10 + minute % 10) % ((away + most - 1) / most) ? 0 : 60000 - t % 60000;
+}
 static void many_ports(struct peer *p)
 {
     struct ep to[3];
@@ -3057,19 +3141,17 @@ static void many_ports(struct peer *p)
     for (int i = 0; i < p->nc && n < 3; i++)
         if (p->cand[i].kind == K_V4 || p->cand[i].kind == K_MAPPED) to[n++] = p->cand[i].e;
     if (!n) return;
-    if (!p->alts) {
-        if (!(p->alts = malloc(NALT * sizeof *p->alts))) return;
-        for (int i = 0; i < NALT; i++) {
-            struct sockaddr_in a = {.sin_family = AF_INET};
-            int fd = p->alts[i] = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-            if (fd < 0) continue;
-            bind(fd, (void *)&a, sizeof a);
-            watch_fd(fd, T_ALT, (unsigned)(p - peers), (unsigned)i);
-        }
+    for (int i = 0; i < NALT; i++) {
+        if (pool_open && pool[i] >= 0) continue;
+        struct sockaddr_in a = {.sin_family = AF_INET};
+        if ((pool[i] = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)) < 0) continue;
+        bind(pool[i], (void *)&a, sizeof a);
+        watch_fd(pool[i], T_ALT, 0, (unsigned)i);
     }
+    pool_open = 1;
     p->tried |= 1u << K_GUESS;
-    for (int i = 0; i < NALT; i++) if (p->alts[i] >= 0)
-        for (int k = 0; k < n; k++) probe(p, 1, p->txid, V_ALT, p->alts[i], &to[k]);
+    for (int i = 0; i < NALT; i++) if (pool[i] >= 0)
+        for (int k = 0; k < n; k++) probe(p, 1, p->txid, V_ALT, pool[i], &to[k]);
 }
 static int64_t peer_tick(struct peer *p)
 {
@@ -3077,6 +3159,13 @@ static int64_t peer_tick(struct peer *p)
 #define SOON(t) do { if ((t) < next) next = (t); } while (0)
     int burst = now < p->burst;
     gate_tick(p);
+    /* A friend that guessed for a while hears many of these ports at once, more
+     * than it can remember, and then it goes on calling those that are closed.
+     * So it hears the chosen one again, until it had the time to answer there. */
+    if (p->state != S_SEARCH && p->alt && now < p->alt_until) {
+        if (now >= p->next_alt) p->next_alt = now + 500, ping(p, &p->alt_ep);
+        SOON(p->next_alt);
+    }
     if (p->state == S_UP) {
         if (p->doubt) {
             if (now >= p->doubt) {
@@ -3142,7 +3231,7 @@ look:
                 continue;
             }
             ping(p, &p->cand[i].e);
-            if (p->cand[i].e.v6 ? have6 : have4) p->tried |= 1u << (p->gate && p->gate == ip_of(&p->cand[i].e) ? K_GATE : p->cand[i].kind);
+            if (p->cand[i].e.v6 ? have6 : have4) p->tried |= 1u << (p->gate && p->gate == ip_of(&p->cand[i].e) ? K_GATE : p->cand[i].kind == K_OWN ? K_V4 : p->cand[i].kind);
             /* a NAT that counts ports up: the next ones are easy guesses */
             if (p->cand[i].kind == K_V4 && p->card.flags & F_HARD && p->card.delta && burst)
                 for (int k = 1; k <= 16; k++) {
@@ -3155,27 +3244,39 @@ look:
     }
     SOON(p->next_ping);
     int his = !!(p->card.flags & F_HARD), udp = !udp_dead && !(p->card.flags & F_NOUDP);
-    int long_try = now - p->since < 600000 || burst;
+    int long_try = now - p->since < FRESH || burst || now < p->hope;
     int64_t rest = turn_of(p, K_V4, 0); /* from here on every plain way was tried */
     /* One hard NAT: that side opens many ports and the other guesses. No hard
      * NAT but no luck either: a router gave one side another port since the
-     * codes were made, and the same trick finds it. */
-    int stale = !hard && !his && now - p->since > 15000, i_open = hard || (stale && memcmp(my_id, p->id, 4) < 0);
-    if (hard != his && now <= rest + 2500) SOON(rest + 2501);
-    if (ready && udp && (stale || (hard != his && now > rest + 2500))) {
-        int64_t w = window(p);
-        if (!long_try && !(p->met && now - p->met < 30000) && wall() / 60000 % 10) w = 60000 - wall() % 60000;
-        if (w) {
-            alts_close(p, -1);
-            SOON(now + w);
-        } else if (!i_open) {
-            if (now >= p->next_spray) p->next_spray = now + 20, spray(p);
+     * codes were made, and the same trick finds it. It only works when the one
+     * with the new port is the one that opens, and nobody knows who that is: so
+     * both open and both guess. 100 guesses in a second find one of 256 ports in
+     * 2.5 s on average, and four in a second in one minute. A router remembers each
+     * of them for half a minute or more: the friends that are away share them. */
+    int stale = !hard && !his;
+    int64_t many_at = rest + (stale ? 5000 : 2500);
+    if (hard && his) many_at = INT64_MAX;
+    else if (now < many_at) SOON(many_at);
+    if (ready && udp && now >= many_at) {
+        int64_t w = window(p, long_try, wall());
+        if (w < 0) SOON(now - w);
+        if ((hard || stale) && (long_try || w >= 0)) {
+            int64_t later = ports_wait(p, wall());
+            if (!later) {
+                if (now >= p->next_alt) p->next_alt = now + 15000, many_ports(p);
+                p->ports_until = now + 20000; /* the clock of the friend may be behind this one */
+            }
+            SOON(later ? now + later : p->next_alt);
+        }
+        if (his || stale) { /* quickly in the moments that both know, and a few always */
+            int64_t gap = w > 0 && long_try ? 20 : w == 0 ? (away < 3 ? 20 : 10 * away) * (long_try ? 1 : 2) :
+                SLOW * (away < 3 ? 2 : away) * (now - p->since < 86400000 ? 1 : 2);
+            if (now >= p->next_spray || p->next_spray > now + gap) p->next_spray = now + gap - now % gap, spray(p); /* for all friends in the same moment: this PC sleeps in between */
             SOON(p->next_spray);
-        } else {
-            if (now >= p->next_alt) p->next_alt = now + 8000, many_ports(p);
-            SOON(p->next_alt);
         }
     }
+    if (p->ports_until && now >= p->ports_until) ports_off(p);
+    if (p->ports_until) SOON(p->ports_until);
     if (now < rest) SOON(rest);
     /* with one hard NAT the many ports get more time: they are the better way */
     int64_t tcp_at = p->since + (!udp || now < p->retry_until ? 0 : hard != his ? 20000 : 10000);
@@ -3300,7 +3401,7 @@ static void net_down(void)
     if (is_on && told) usleep(60000); /* let the goodbye out */
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
-        alts_close(p, -1), tcp_close_peer(p), chat_left(p->id);
+        ports_off(p), tcp_close_peer(p), chat_left(p->id);
         p->state = S_SEARCH, p->alt = 0, p->rx = p->tx = 0, p->ms = -1, p->next_tcp = 0;
     }
     for (int i = 0; i < MAX_TCP; i++) tcp_close(i);
@@ -3908,7 +4009,10 @@ static void command(struct client *c, char *l)
         else if (t->state == N_PAUSED && (!strcmp(l, "invite") || !strcmp(l, "admit"))) err = "paused";
         else if (!strcmp(l, "invite") || !strcmp(l, "confirm")) {
             char code[CODE_MAX + 1];
-            if (*l == 'i') err = invite_code(t, rest, code);
+            if (*l == 'i') { /* it may be for a friend that got lost, and its Elo begins to search when it is pasted */
+                err = invite_code(t, rest, code);
+                for (int i = 0; !err && i < MAX_PEERS; i++) if (peers[i].used) peers[i].hope = now + FRESH;
+            }
             else {
                 struct peer *guest = 0;
                 for (int i = 1; i < t->n; i++) if (id_is(t->m[i], rest)) guest = by_pub(t->m[i]);
@@ -4035,7 +4139,10 @@ static void command(struct client *c, char *l)
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) anew(&peers[i]);
         for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) nets[i].since = now, nets[i].next_ask = 0;
         if (is_on && !anyone(1)) refresh();
-        else if (is_on) for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_UP) search(&peers[i], 120000);
+        else if (is_on) {
+            if (ready) confirm_stun();
+            for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_UP) search(&peers[i], 120000);
+        }
     } else if (!strcmp(l, "quit")) quitting = 1;
     else err = "command";
     dirty = 1;
@@ -4141,6 +4248,8 @@ static int64_t tick(void)
         SOON(next_stun);
         if (card_dirty && ready && !confirm_until) card_dirty = 0, make_card();
         int trying = 0, up = 0, searching = 0, bridged = 0;
+        away = 0;
+        for (int i = 0; i < MAX_PEERS; i++) away += peers[i].used && wants_path(&peers[i]);
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
             int64_t t = peer_tick(&peers[i]);
             if (peers[i].state == S_TRY) trying = 1;
@@ -4453,8 +4562,8 @@ int main(int argc, char **argv)
                 struct sockaddr_storage s;
                 socklen_t sl = sizeof s;
                 struct ep from;
-                if (!peers[a].alts || peers[a].alts[b] < 0) break;
-                int fd = peers[a].alts[b];
+                if (!pool_open || pool[b] < 0) break;
+                int fd = pool[b];
                 ssize_t r = recvfrom(fd, d, sizeof d, MSG_DONTWAIT, (void *)&s, &sl);
                 if (r == PROBE_LEN && d[0] == MAGIC >> 24 && !ep_from_sa(&from, &s)) on_probe(d, (int)r, &from, V_ALT, fd);
                 break;

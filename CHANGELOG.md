@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.25.3
+
+- Fixed: a friend who closed Elo and opened it again could stay away for hours, or for good. Many routers give the PC another port then, and whether Elo found it depended on which of the two had the lower number. Now it does not matter: in our tests it takes 5 to 20 seconds. When your friend comes back many hours later it usually takes less than a minute, and sometimes a few.
+- When your router starts again and you get another address on the Internet, Elo notices it in half a minute at most. A friend who is still connected tells the others, and everybody is back without doing anything. In our tests it took about 20 seconds.
+- Fixed: after such a change, new invitations could still have the old address in them.
+- An invitation to a network where your friend already is now brings your new address. Your friend does not have to leave the network, and in most cases nobody has to send a reply code back.
+- Fixed: with many ports open at the same time, one side could say Connected while the other went on looking for more than a minute.
+- If you open the UDP port of Elo by hand in your router, your friends now use it, and find you from any address.
+- With several friends away, Elo looks for all of them from the same 256 ports, and guesses less for each one. That is easier on small routers, and on providers that give each home only a few ports.
+- For two people alone there is a limit: when the address of one of them changes and no other friend is connected, send an invitation again. Elo does not ask any server where your friends are.
+- Both PCs need this version to find a new port.
+
 ## 0.25.2
 
 - A shared screen and remote access keep a good picture on a connection that loses packets, such as a poor Wi-Fi. In our test, with one packet in a hundred lost, the picture got about 2 of the 17 Mbit/s that it asked for. Now it gets all of them, and arrives in time.

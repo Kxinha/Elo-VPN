@@ -1199,6 +1199,95 @@ def part_shifted():
     t = time.time()
     while time.time() - t < 12 and st('a')['peers'][0]['up']: time.sleep(.1)
     t = time.time() - t; result('a way that stopped is not waited for', 2 < t < 8, f'{t:.1f}s')
+def moves(s, port=None, ip=None, zone=[1]):
+    """The router of this home starts again: it forgets every connection, and
+    gives the PC another port outside, another address, or both."""
+    zone[0] += 1; ip = ip or WAN[s]; own = own_port(s)
+    if ip != WAN[s]: ns('r' + s, f'ip addr add {ip}/32 dev lo'); ns('inet', f'ip route replace {ip}/32 via 100.70.0.{GW[s] + 1}'); ns('inet', f'ip route del {WAN[s]}/32')
+    ns('r' + s, 'nft delete table inet fresh', ok=False)
+    nft('r' + s, f'table inet fresh {{ chain z {{ type filter hook prerouting priority -300; meta l4proto {{ tcp, udp }} ct zone set {zone[0]}\n}}\n}}')
+    one = '\n'.join(f'add rule inet r sn oifname wan meta nfproto ipv4 {l4} sport {own} snat ip to {ip}:{port + k}' for k, l4 in enumerate(('udp', 'tcp'))) if port else ''
+    nft('r' + s, f'flush chain inet r sn\n{one}\nadd rule inet r sn oifname wan meta nfproto ipv4 snat ip to {ip}\n')
+def own_port(s): return int(re.search(r'^port (\d+)$', open(f'{T}/{s}.state').read(), re.M).group(1))
+def away(s, wait=0, **k):
+    """This one closes Elo, and comes back when its router has already changed."""
+    elo(s, 'quit'); time.sleep(.7); moves(s, **k); time.sleep(wait); start(s, keep=True); ready(s)
+def apart(*who): return until(lambda: not any(pr(x, n)['up'] for x, n in who), 90)
+def logs(): return ''.join(f'\n-- {s} {time.time() % 60:.0f}\n' + open(f'{T}/{s}.log').read()[-1500:] + json.dumps([{k: p.get(k) for k in ('id', 'up', 'hint', 'tried', 'answered')} for p in st(s)['peers']]) for s in 'ab')
+def engine():
+    """Without the real root the kernel refuses to rewrite the ports of a packet: then the engine of Windows does it here."""
+    if not os.environ.get('AS_ROOT'): os.environ['USER_NET'] = 'abc'
+def again(name, t=60, most=None):
+    """Both see each other again, and something passes."""
+    r = wait_up(t); ok = bool(r) and until(lambda: check_ping() == 3, 6) is not None and (not most or r[0] < most)
+    result(name, ok, f"{r and round(r[0])}s {r and r[1]['via']} {r and r[1].get('method')}" + ('' if ok else logs()))
+def part_new_port(first=True):
+    engine()
+    # A friend closes Elo and opens it again, and the router gives it another port. It has to be found whoever has the lower number
+    up(); lo = 'a' if pr('b', 'Ana')['id'] < pr('a', 'Bob')['id'] else 'b'; s = lo if first else 'ab'[lo == 'a']
+    away(s, port=41000); again('a friend on another port is found at once' + (', with the lower number' if first else ', with the higher number'), most=30)
+def part_new_port_other(): part_new_port(False)
+def part_new_port_late(first=True):
+    engine()
+    # the same, but the friend comes back after the first moment of this side is over: they share a moment of the clock
+    up(); lo = 'a' if pr('b', 'Ana')['id'] < pr('a', 'Bob')['id'] else 'b'; s = lo if first else 'ab'[lo == 'a']
+    away(s, port=41000, wait=40); again('and also when it comes back later' + (', with the lower number' if first else ', with the higher number'), 75)
+def part_new_port_late_other(): part_new_port_late(False)
+def part_new_port_many():
+    # Ana guesses for half a minute before Bob is back: a dozen of his ports reach her at once, more than she remembers.
+    # Both have to end up on the same one. Before 0.25.3 it took him over a minute to notice that she was not there
+    engine(); up(); lo = 'a' if pr('b', 'Ana')['id'] < pr('a', 'Bob')['id'] else 'b'
+    away(lo, port=41000, wait=28); again('many ports get through at once, and both take the same one', most=20)
+def part_new_port_hours():
+    # Ana waits for Bob since hours: here ten minutes last 20 seconds. She guesses slowly and without a rest, and he finds her at any moment.
+    # 75 s: her router has to forget the quick guesses of the first 35
+    engine(); up(); elo('a', 'quit'); time.sleep(.7); start('a', keep=True, elod=os.path.dirname(ELOD) + '/t_waits'); ready('a'); wait_up(20)
+    away('b', port=41000, wait=75); again('who comes back after hours is found, at any moment of the clock')
+def part_invite_again():
+    engine()
+    # Both changed: the address of Ana, and the port of Bob. Nobody can know, so Ana invites him again, and nobody has to carry a code back.
+    # It is the same network: he is in it already, and only learns where she is now
+    up(); away('b', port=41000); moves('a', ip='5.5.5.77'); apart(('a', 'Bob'), ('b', 'Ana')); time.sleep(22) # nothing changed at the PC of Ana: only the STUN servers can tell her
+    elo('b', 'paste', invite('b')); again('the invitation is enough'); result('and they are in one network', len(st('b')['nets']) == 1 and net('b')['state'] == 'member')
+    result('for who is connected it brings nothing', elo('b', 'paste', invite('b'), ok=False) == 'err already\n')
+def part_invite_new():
+    engine()
+    # the same evening, as the people did it: Ana makes another network and invites him to it. His request arrives by itself
+    up(); away('b', port=41000); moves('a', ip='5.5.5.77'); apart(('a', 'Bob'), ('b', 'Ana')); time.sleep(22)
+    elo('a', 'create', 'De novo'); elo('b', 'paste', invite('b', 'a', 1)); t = until(lambda: net('a', 1)['asks'], 60); result('the request arrives, without a reply code', t is not None, f'{t}s' + ('' if t is not None else logs()))
+    if t is not None: elo('a', 'admit', net('a', 1)['id'], net('a', 1)['asks'][0]['id'])
+    result('and he is in both networks', until(lambda: [n['state'] for n in st('b')['nets']] == ['member'] * 2, 8) is not None and until(lambda: check_ping() == 3, 8) is not None)
+def part_new_port_mixed():
+    engine()
+    # OLD=the version before 0.25.3, at the side with the new port: what worked with it goes on working
+    if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
+    up(); s = 'a' if pr('b', 'Ana')['id'] < pr('a', 'Bob')['id'] else 'b'
+    elo(s, 'quit'); time.sleep(.7); moves(s, port=41000); start(s, keep=True, elod=os.environ['OLD']); ready(s)
+    again('found also when that side has an older Elo', 75); result('it is the older one', st(s)['version'] != st('ab'[s == 'a'])['version'], st(s)['version'])
+def part_open_port():
+    engine()
+    # Two people and nobody else, and the router of Ana comes back with another address. Bob opened the port of Elo by hand in his: she gets
+    # in from anywhere. The STUN servers do not see that port, they see the 41000
+    up(B={}); away('b', port=41000); again('found on the other port'); time.sleep(3)
+    elo('b', 'quit'); elo('a', 'quit'); time.sleep(.7); moves('a', ip='5.5.5.77'); moves('b', port=42000)
+    nft('rb', f'add rule inet r dn iifname wan ip daddr {WAN["b"]} udp dport {own_port("b")} dnat ip to 192.168.1.10\n')
+    for s in 'ba': start(s, keep=True); ready(s)
+    again('with a port open by hand two people are enough', most=15)
+def part_new_home():
+    # Everybody is connected, and the router of Ana starts again with another address. Her PC sees nothing of it. She reaches Bob over IPv6, and he tells Cid
+    V = {'pcfw': 1, 'v6': 1}; three(A=V, B=V); join('b'); join('c'); result('all connected', bool(meet('abc', 40))); time.sleep(3)
+    moves('a', ip='5.5.5.77'); t0 = time.time(); ip = st('a')['ip']
+    until(lambda: ns('pc', f'ping -c1 -W.4 {ip}', ok=False).count('bytes from') and time.time() - t0 > 2, 100); t = time.time() - t0
+    result('a new address of the router, and nobody does anything', t < 45 and until(lambda: pr('c', 'Ana')['up'] and pr('a', 'Cid')['up'], 5) is not None, f'{t:.0f}s')
+def part_power_cut():
+    engine()
+    # 2026-12-30: the power went away at the home of Ana. Her router came back with another address, and Cid had another port since the
+    # morning. Bob did not change, and Ana reaches him over IPv6: he brings the two together, once he found Cid himself
+    V = {'pcfw': 1, 'v6': 1}; three(A=V, B=V); join('b'); join('c'); result('all connected', bool(meet('abc', 40)))
+    elo('a', 'quit'); time.sleep(.5); moves('a', ip='5.5.5.77'); away('c', port=41000); start('a', keep=True); ready('a')
+    result('Ana and Bob, over IPv6', until(lambda: pr('a', 'Bob')['via'] == 'IPv6', 20) is not None)
+    t = until(lambda: pr('c', 'Bob')['up'], 60); result('Cid and Bob find each other', t is not None, f'{t}s')
+    t = until(lambda: pr('c', 'Ana')['up'] and pr('a', 'Cid')['up'] and ping_to('c', 'a') == 2, 40); result('and then Ana, through Bob', t is not None, f'{t}s')
 def part_cost():
     a, b = up()
     avg = lambda ip: float(ns('pa', f'ping -c40 -i.05 -q {ip}').split('=')[1].split('/')[1])
