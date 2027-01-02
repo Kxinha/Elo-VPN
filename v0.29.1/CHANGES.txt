@@ -1,0 +1,1 @@
+Elo now asks you to confirm before turning on Auto-download files. The warning explains that new files from private chats and groups will download without asking first. This setting stays off by default.
