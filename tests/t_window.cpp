@@ -476,24 +476,23 @@ int main(int argc, char **argv)
     ok("disconnect", until([&] { return !b.s->now["on"].toBool() && !up(a); }));
     b.power->click();
     ok("connect again", until([&] { return up(a) && up(b); }, 20000));
-    // a network can be off here while the rest goes on
-    auto choose = [&](Window &w, const char *what) {
-        bool found = false;
-        QTimer::singleShot(200, &w, [&] {
-            auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-            for (QAction *x : m ? m->actions() : QList<QAction *>()) if (x->text() == what) x->trigger(), found = true;
-            if (m) m->close();
-        });
-        w.menu(w.tree->visualItemRect(w.tree->topLevelItem(0)).center());
-        return found;
-    };
-    auto state = [&](Window &w) { return w.s->now["nets"].toArray()[0].toObject()["state"].toString(); };
-    ok("turn off one network", choose(b, "Turn off on this PC") && until([&] { return state(b) == "paused" && !up(a); }));
-    QTreeWidgetItem *off = b.tree->topLevelItem(0);
-    ok("one line says so, with a button", until([&] { off = b.tree->topLevelItem(0); return off->childCount() == 1 && off->child(0)->data(0, Data).toJsonObject()["text"] == "1 friend, not connected" && b.tree->itemWidget(off->child(0), 0); }));
-    ok("the other one still has it", state(a) == "member" && a.tree->topLevelItem(0)->childCount() == 1);
-    if (auto *w = b.tree->itemWidget(off->child(0), 0)) w->findChild<QAbstractButton *>()->click();
-    ok("and turn on again", until([&] { return state(b) == "member" && up(a) && up(b); }, 20000));
+    { // all that a right click on a network has: nothing there turns off only that one
+        auto orders = [](Window &w) {
+            QStringList l;
+            QTimer::singleShot(200, &w, [&] {
+                auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                for (QAction *x : m ? m->actions() : QList<QAction *>()) if (!x->isSeparator()) l << x->text();
+                if (m) m->close();
+            });
+            w.menu(w.tree->visualItemRect(w.tree->topLevelItem(0)).center());
+            return l;
+        };
+        auto group = [](Window &w) { return w.s->now["nets"].toArray()[0].toObject()["group"].toObject()["can"].toInt() == 1; };
+        until([&] { return group(a) && group(b); });
+        const QStringList both{"Group chat…", "Call the group", "Turn off notices"};
+        ok("the menu of a network that is mine", orders(a) == both + QStringList{"Invite friends…", "Rename…", "Cancel sent invitations", "Delete network…"});
+        ok("and of one that is not", orders(b) == both + QStringList{"Leave network…"});
+    }
     {
         auto choose = [&](const char *what) {
             bool found = false;

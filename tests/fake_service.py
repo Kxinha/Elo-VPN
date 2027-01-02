@@ -18,7 +18,6 @@ if kind == 'full':
                   P('91b2c3d4', 'Dave', '10.66.3.5', hint='connecting'), P('e1b2c3d4', 'Erin', '10.66.3.6', hint='waiting'), P('71b2c3d4', 'João', '10.66.3.7', hint='no_way', tried=['ipv6', 'ipv6-500', 'punch', 'ports', 'tcp'])]
     S['nets'] = [N('n1', 'Friday night', mine=True, members=['a1b2c3d4', '51b2c3d4', '91b2c3d4'], asks=[dict(id='x', name='Grace', photo='')]), N('n2', 'Minecraft at Erin', mute=True, members=['e1b2c3d4', '01b2c3d4', '71b2c3d4']),
                  N('n3', 'Studio', 'joining', members=['e1b2c3d4'], code=CODE[:200]) | dict(heard=kind2 == 'heard', asked=0 if kind2 == 'fresh' else 60)]
-    S['nets'].append(N('n4', 'Trabalho', 'paused', mine=True) | dict(others=5))
 if kind == 'off': S.update(on=False, ready=False, peers=[P('a1b2c3d4', 'Bob', '10.66.12.9', hint='starting')], nets=[N('n1', 'Friday night', mine=True, members=['a1b2c3d4'])])
 if kind == 'error': S.update(on=False, ready=False, error='WireGuard: Operation not supported')
 M = lambda k, mine, state='sent', **x: dict(peer='a1b2c3d4', key=f'{k:016x}', mine=mine, at=1798225200000 + k * 41000, state=state, **x)
@@ -45,7 +44,7 @@ if kind == 'full':
     if kind2 == 'code': S['nets'][0]['asks'] = []
     photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
 if docs:
-    S['version'] = '0.28.0'
+    S['version'] = '0.28.1'
     for p in S['peers']: p['ver'] = S['version'] if p['up'] else ''
     CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
             M(5, False, 'done', file='modpack.zip', size=48_200_000, path='/home/alice/Downloads/modpack.zip'),

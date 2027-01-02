@@ -12,7 +12,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.28.0"
+#define ELO_VERSION "0.28.1"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"

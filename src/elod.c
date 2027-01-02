@@ -185,7 +185,7 @@ struct stun { struct ep srv, seen; uint8_t txid[12]; int ok; };
 
 /* A network is the public key of its owner. Who belongs to it is a list signed
  * with that key: any member can pass it on, nobody else can change it. */
-enum { N_JOIN, N_MEMBER, N_OUT, N_PAUSED }; /* paused: a member, but on this PC the network is off */
+enum { N_JOIN, N_MEMBER, N_OUT };
 struct ask {
     int used, refused, tries;
     struct card card;
@@ -212,8 +212,6 @@ struct net {
 };
 static struct net nets[MAX_NETS];
 static struct peer peers[MAX_PEERS];
-static struct card *spare; /* where the members of paused networks were, for when it goes on */
-static int nspare;
 static struct tconn tcps[MAX_TCP];
 static struct client clients[MAX_CLIENTS];
 static struct rule rules[MAX_RULES];
@@ -448,17 +446,16 @@ static int save_state(void)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
         struct net *t = &nets[i];
-        fprintf(f, "net %d ", t->state == N_PAUSED ? N_MEMBER : t->state);
+        fprintf(f, "net %d ", t->state);
         hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine ? 64 : 0);
         fprintf(f, "%s\n", t->name);
-        if (t->state == N_PAUSED) fputs("paused\n", f); /* an older version does not know it, and connects */
         if (t->mute) fputs("mute\n", f);
         if (t->state == N_JOIN && t->tagged) fputs("guest ", f), hex(f, t->tag, 32), fputs("\n", f);
         if (t->rn) fputs("roster ", f), hex(f, t->ros, t->rn), fputs("\n", f);
     }
-    for (int i = 0; i < MAX_PEERS + nspare; i++) {
-        const struct card *c = i < MAX_PEERS ? &peers[i].card : &spare[i - MAX_PEERS];
-        if (i < MAX_PEERS && (!peers[i].used || !c->n)) continue;
+    for (int i = 0; i < MAX_PEERS; i++) {
+        const struct card *c = &peers[i].card;
+        if (!peers[i].used || !c->n) continue;
         fputs("card ", f), hex(f, b, card_pack(c, b)), hex(f, c->sig, c->signed_ ? 64 : 0), fputs("\n", f);
     }
     for (int i = 0; i < ntrust; i++) {
@@ -473,7 +470,7 @@ static int save_state(void)
     return 0;
 }
 static int trust_of(const uint8_t key_of[32]), trust_set(const uint8_t key_of[32], int can);
-static void load_net(const char *l), load_paused(void), load_mute(void), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
+static void load_net(const char *l), load_mute(void), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
 static void load_state(void)
 {
     char *l = 0;
@@ -513,7 +510,7 @@ static void load_state(void)
             if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
                 rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
-        else if (!strcmp(l, "paused")) load_paused();
+        /* "paused" of the versions before 0.28.1 is not read: a network that was off on this PC is on again */
         else if (!strcmp(l, "mute")) load_mute();
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
@@ -1749,27 +1746,6 @@ static int together(const struct peer *a, const struct peer *b)
         if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], a->card.pub) >= 0 && member(&nets[i], b->card.pub) >= 0) return 1;
     return 0;
 }
-static int only_paused(const uint8_t k[32])
-{
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_PAUSED && member(&nets[i], k) >= 0) return 1;
-    return 0;
-}
-/* the newest card of each */
-static void spare_put(const struct card *c)
-{
-    int i = 0;
-    while (i < nspare && memcmp(spare[i].pub, c->pub, 32)) i++;
-    if (i == nspare) {
-        struct card *more = realloc(spare, (size_t)(nspare + 1) * sizeof *spare);
-        if (!more) return;
-        spare = more, spare[nspare++] = *c;
-    } else if (c->stamp > spare[i].stamp) spare[i] = *c;
-}
-static int spare_take(const uint8_t k[32], struct card *c)
-{
-    for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return *c = spare[i], spare[i] = spare[--nspare], 1;
-    return 0;
-}
 static void net_ids(struct net *t) { crypto_blake2b(t->id, 8, t->npub, 32); }
 
 /* list: 1, key of the network, version, name, members (the owner first), signature */
@@ -2163,7 +2139,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     for (int k = 0; k < b[2] && at + 12 <= n; k++, at += 12) for (int i = 0; i < MAX_NETS; i++) {
         struct net *t = &nets[i];
         uint32_t v = get32(b + at + 8), mine = t->state == N_MEMBER ? t->ver : 0; /* 0: joining, no list yet */
-        if (!t->used || t->state == N_OUT || t->state == N_PAUSED || memcmp(t->id, b + at, 8) || v == mine || (mine && member(t, p->card.pub) < 0)) continue;
+        if (!t->used || t->state == N_OUT || memcmp(t->id, b + at, 8) || v == mine || (mine && member(t, p->card.pub) < 0)) continue;
         if (v < mine && !(told >> i & 1)) send_roster(p, t), told |= (uint64_t)1 << i, sent = 1;
         same = 0;
     }
@@ -2228,7 +2204,6 @@ static void plug_client_gone(struct client *c);
 static void group_end(int flags, const char *why);
 static void group_peer_gone(struct peer *p);
 static void group_client_gone(struct client *c);
-static void group_leave_net(const struct net *t);
 static int group_status(const struct net *t, char *b, size_t cap);
 
 /* what WireGuard has for a friend that is not reached over UDP */
@@ -2262,7 +2237,6 @@ static void peer_drop(struct peer *p)
     group_peer_gone(p);
     photo_forget(p), chat_forget(p->id), bridge_lost(p);
     if (p->state == S_UP) ctl_send(p, "B", 1), let_out(p);
-    if (p->card.n && only_paused(p->card.pub)) spare_put(&p->card);
     ports_off(p), tcp_close_peer(p);
     peer_kernel(p, 0);
     gate_hold(&p->gate, 0);
@@ -2284,13 +2258,8 @@ static void peers_sync(void)
         if (!p->admitted && !joining) peer_drop(p);
         else if (!p->admitted) photo_forget(p), p->sending = 0;
     }
-    for (int i = nspare; i--;) if (!only_paused(spare[i].pub)) {
-        int wanted = 0; /* the network is on again: peer_new() takes it. Or it was left */
-        for (int k = 0; k < MAX_NETS; k++) wanted |= nets[k].used && nets[k].state == N_MEMBER && member(&nets[k], spare[i].pub) >= 0;
-        if (!wanted || by_pub(spare[i].pub)) spare[i] = spare[--nspare];
-    }
     for (int i = ntrust; i--;) {
-        int known = 0; /* a network that is off for now does not count as gone */
+        int known = 0;
         for (int k = 0; k < MAX_NETS; k++) known |= nets[k].used && nets[k].state != N_OUT && member(&nets[k], trusts[i].pub) >= 0;
         if (!known) trusts[i] = trusts[--ntrust];
     }
@@ -2316,7 +2285,7 @@ static void on_roster(struct peer *p, const uint8_t *b, int n)
     if (member(t, pub) < 0) {
         t->state = N_OUT, t->n = 0;
         say("%s: this PC is no longer a member", t->name);
-    } else if (t->state != N_PAUSED) { /* paused: a friend of another network brought the new list, for later */
+    } else {
         if (t->state == N_JOIN) say("%s: joined", t->name);
         t->state = N_MEMBER;
         /* Who was removed hears it from here too: the owner may only have reached
@@ -2666,7 +2635,7 @@ static void ask_answer(struct net *t, struct ask *k)
 static int64_t ask_tick(struct net *t)
 {
     int64_t next = now + 3600000;
-    for (int i = 0; i < MAX_ASK && t->state != N_PAUSED; i++) {
+    for (int i = 0; i < MAX_ASK; i++) {
         struct ask *k = &t->ask[i];
         if (k->used && k->gate) {
             if (now - k->gate_at > 40000) gate_hold(&k->gate, 0); /* it does not ask any more */
@@ -2739,7 +2708,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from, int deaf)
     uint8_t face[16], key_[32];
     for (int i = 0; i < MAX_NETS; i++) {
         struct net *t = &nets[i];
-        if (!t->used || !t->mine || t->state == N_PAUSED || unseal(t, &c, face, key_, b, n) || !memcmp(c.pub, pub, 32)) continue;
+        if (!t->used || !t->mine || unseal(t, &c, face, key_, b, n) || !memcmp(c.pub, pub, 32)) continue;
         if (member(t, c.pub) >= 0) { /* already accepted: only its addresses matter */
             struct peer *p = by_pub(c.pub);
             if (p && !card_news(p, &c, 0) && p->state == S_SEARCH && now > p->burst) search(p, 30000);
@@ -2866,7 +2835,6 @@ static const char *paste(const char *text)
         for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && n > HEAD + 8 && !memcmp(nets[i].id, s, 8)) {
             struct net *t = &nets[i];
             if (!t->mine) return "own_reply";
-            if (t->state == N_PAUSED) return "paused";
             mine = 1;
             if (unseal(t, &c, face, k, s, n - HEAD)) continue;
             if (!memcmp(c.pub, pub, 32)) return "own";
@@ -2893,7 +2861,6 @@ static const char *paste(const char *text)
         if (!card_news(owner, &c, 0)) search(owner, 120000);
         return 0;
     }
-    if (t && t->state == N_PAUSED) return "paused";
     if (!memcmp(c.pub, pub, 32)) return "own";
     uint8_t id[4], mac[6];
     uint32_t ip, under;
@@ -2947,10 +2914,6 @@ static void load_net(const char *l)
     t->used = 1, t->since = now, t->faces = 8 * PHOTO_PARTS;
     net_ids(t);
 }
-static void load_paused(void)
-{
-    if (loaded && loaded->used && loaded->state == N_MEMBER) loaded->state = N_PAUSED;
-}
 static void load_mute(void) { if (loaded) loaded->mute = 1; }
 static void load_guest(const char *l)
 {
@@ -2974,7 +2937,6 @@ static void load_card(const char *l)
     c.signed_ = unhex(&l, c.sig, 64) == 64; /* before 0.28.0 there was none */
     struct peer *p = by_pub(c.pub);
     if (p) p->card = c, cands_from_card(p);
-    else if (only_paused(c.pub)) spare_put(&c);
 }
 
 static int card_same(const struct card *a, const struct card *b)
@@ -3650,7 +3612,6 @@ static int peer_new(const uint8_t k[32], int admitted)
     }
     for (int i = 0; i < MAX_PEERS; i++) if (!peers[i].used) {
         peers[i] = n, p = &peers[i];
-        if (spare_take(k, &p->card)) cands_from_card(p);
         rnd(p->txid, 8), rnd(p->predict_id, 8), rnd(p->guess_id, 8);
         if (is_on) peer_kernel(p, 1), search(p, 120000);
         return 0;
@@ -3779,15 +3740,14 @@ static char *status(void)
         ADD("\",\"name\":\"");
         jstr(b, cap, &n, t->name);
         ADD("\",\"mine\":%s,\"mute\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false", t->mute ? "true" : "false",
-            t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : t->state == N_PAUSED ? "paused" : "member", code);
-        if (t->state == N_PAUSED) ADD(",\"others\":%d", t->n - 1);
+            t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : "member", code);
         ADD(",\"heard\":%s,\"asked\":%lld,\"members\":[", t->heard ? "true" : "false", t->state == N_JOIN ? (long long)(now - t->since) / 1000 : 0LL);
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
             struct peer *p = by_pub(t->state == N_JOIN ? t->owner : t->m[k]);
             if (p) ADD("%s\"%02x%02x%02x%02x\"", f ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]), f = 0;
         }
         ADD("],\"asks\":[");
-        for (int k = 0, f = 1; k < MAX_ASK && t->state != N_PAUSED; k++) if (t->ask[k].used && !t->ask[k].refused) {
+        for (int k = 0, f = 1; k < MAX_ASK; k++) if (t->ask[k].used && !t->ask[k].refused) {
             uint8_t h[32];
             crypto_blake2b(h, 32, t->ask[k].card.pub, 32);
             ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
@@ -4214,17 +4174,6 @@ static void command(struct client *c, char *l)
         int n;
         err = t && text ? code_open(b, text + 1, &n) : "code";
         if (!err) err = b[0] == C_CONFIRM ? confirm_join(b, n, t) : "code";
-    } else if (!strcmp(l, "pause")) { /* NET 1, or NET 0 to go on */
-        struct net *t = net_by_id(arg);
-        char *on = strchr(arg, ' ');
-        int to = on && on[1] == '1' ? N_PAUSED : N_MEMBER;
-        if (!t || !on) err = "unknown";
-        else if (t->state != N_MEMBER && t->state != N_PAUSED) err = "not_member";
-        else if (t->state != to) {
-            if (to == N_PAUSED) group_leave_net(t);
-            else quiet_until = now + ONLINE_QUIET; /* everybody that is there arrives at once */
-            t->state = to, peers_sync(), save_state();
-        }
     } else if (!strcmp(l, "mute")) { /* NET 1, or NET 0 to hear of it again */
         struct net *t = net_by_id(arg);
         char *on = strchr(arg, ' ');
@@ -4238,7 +4187,6 @@ static void command(struct client *c, char *l)
         if (!t) err = "unknown";
         else if (*l == 'l') net_leave(t);
         else if (!t->mine) err = "not_owner";
-        else if (t->state == N_PAUSED && (!strcmp(l, "invite") || !strcmp(l, "admit"))) err = "paused";
         else if (!strcmp(l, "invite") || !strcmp(l, "confirm")) {
             char code[CODE_MAX + 1];
             if (*l == 'i') { /* it may be for a friend that got lost, and its Elo begins to search when it is pasted */
@@ -4728,7 +4676,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            trust ID 0..7 (uses this PC without asking: 1 mouse + 2 keyboard + 4 controller) | let_go (ends it now) | out ID (that friend also has to ask the next time)\n"

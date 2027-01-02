@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.1
+
+- Turn off on this PC is gone from the menu of a network, and so is the command elod pause. If you had turned a network off, it is on again after this update, with the same friends and without a new invitation.
+
 ## 0.28.0
 
 - This update is required, for you and for your friends. From now on two PCs only connect when both have the same official version. Until a friend updates, you see each other as offline. Networks, friends, addresses and allowed ports stay as they are.

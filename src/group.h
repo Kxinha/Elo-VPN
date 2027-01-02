@@ -330,12 +330,6 @@ static void group_end(int flags, const char *why)
         client_send(c, l);
     }
 }
-/* this network is turned off here */
-static void group_leave_net(const struct net *t)
-{
-    if (!memcmp(bell.net, t->id, 8)) group_hush();
-    if (here.flags && !memcmp(here.net, t->id, 8)) group_end(G_CALL | G_SHARE, "ended");
-}
 /* Somebody came into the call that I am in: nobody listens without the others
  * knowing it. The window writes it down; the icon plays a sound and, when that
  * group is not in front of the person, says who it is. */

@@ -730,26 +730,10 @@ def part_two_nets():
     ns('pa', 'sysctl -qw net.ipv4.ip_forward=1'); ns('pc', f"ip route add {st('b')['ip']} via {st('a')['ip']}", ok=False)
     result('and not through the PC in the middle', ping_to('c', 'b') == 0)
     elo('a', 'leave', net('a', 0)['id']); time.sleep(1); result('closing a network frees its members', net('b')['state'] == 'out' and not st('b')['peers'] and len(st('a')['peers']) == 1)
-def part_paused():
-    # Ana is in a network with Bob and Cid and in another one with Cid only. She turns the first one off here.
-    three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets'])
-    r = meet('abc', 25); code = elo('a', 'invite', two, st('c')['code']).split()[-1]; elo('c', 'paste', code); time.sleep(1); ask = st('a')['nets'][1]['asks']
-    if ask: elo('a', 'admit', two, ask[0]['id'])
-    t = until(lambda: len(st('c')['nets']) == 2 and net('c', 1)['state'] == 'member', 15); result('two networks, one friend in both', bool(r) and t is not None, f'{t}s')
-    see = lambda s, name: next((p['up'] for p in st(s)['peers'] if p['name'] == name), None)
-    ip, bob = st('a')['ip'], st('b')['ip']
-    elo('a', 'pause', one, '1'); t = until(lambda: not see('b', 'Ana'), 5)
-    result('turned off: Bob sees that she left', t is not None and net('b')['state'] == 'member', f'{t}s')
-    result('and does not reach her', ping_to('b', 'a') == 0 and see('a', 'Bob') is None and net('a')['state'] == 'paused' and net('a')['others'] == 2)
-    result('Cid stays, by the other network', ping_to('c', 'a') == 2 and see('a', 'Cid')); result('Bob and Cid go on without her', ping_to('b', 'c') == 2)
-    result('no invitations meanwhile', elo('a', 'invite', one, st('b')['code'], ok=False) == 'err paused\n')
-    time.sleep(6); result('it stays off', not see('b', 'Ana') and len(st('a')['peers']) == 1 and net('b')['state'] == 'member' and ping_to('c', 'a') == 2)
-    elo('a', 'quit'); time.sleep(.6); start('a', keep=True); time.sleep(4)
-    result('also after a restart', net('a')['state'] == 'paused' and not see('b', 'Ana') and see('a', 'Bob') is None and st('a')['ip'] == ip)
-    # nobody else tells her where Bob is: what she knew before has to be enough
-    elo('c', 'quit'); elo('a', 'pause', one, '0'); t = until(lambda: see('b', 'Ana') and see('a', 'Bob'), 25)
-    result('turned on: together again without a new invitation', t is not None and net('a')['state'] == 'member' and len(net('a')['members']) == 2 and ping_to('a', 'b') == 2 and st('b')['ip'] == bob, f'{t}s')
-    result('wrong orders change nothing', elo('a', 'pause', 'ffffffff', '1', ok=False) == 'err unknown\n' == elo('a', 'pause', one, ok=False) and net('a')['state'] == 'member')
+    # a friend who is in two of them stays connected when one ends
+    elo('a', 'create', 'Jogos'); names = [n['name'] for n in st('a')['nets']]; join('c', i=names.index('Jogos')); states = lambda: sorted(n['state'] for n in st('c')['nets'])
+    t = until(lambda: states() == ['member', 'member'], 15); was = pr('a', 'Cid').get('for', 0)
+    elo('a', 'leave', net('a', names.index('Trabalho'))['id']); time.sleep(1.5); p = pr('a', 'Cid'); result('a friend of two networks stays when one ends', t is not None and states() == ['member', 'out'] and p['up'] and p['for'] > was and ping_to('c', 'a') == 2, f"{states()} {was} {p.get('for')}")
 def part_reach():
     # the owner has an open port: the invitation is enough, the owner just says yes
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); j = ready('a'); ready('b')
@@ -816,6 +800,14 @@ def part_older():
     code = st('b')['code']; r = elo('a', 'invite', net('a')['id'], code, ok=False).strip(); result('a code of the old one says what it is', r == 'err old_code', r)
     r = elo('b', 'paste', invite_text(), ok=False).strip(); result('the old one does not take the new ones', r.startswith('err'), r)
     change('b', PASS); r = wait_up(25); result('the other one updates: together again', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s'); result('same addresses, network and members', kept() == was)
+def part_paused():
+    # until 0.28.0 a network could be turned off on one PC. That is gone, and who had one off has it on again with the update
+    was = friends(OLDER); one = net('a')['id']; elo('a', 'pause', one, '1')
+    result('turned off with an older one', until(lambda: net('a')['state'] == 'paused' and not pr('b', 'Ana')['up'], 8) is not None and '\npaused\n' in open(f'{T}/a.state').read(), st('a')['version'])
+    for s in 'ab': change(s, None)
+    r = wait_up(25); result('on again with the update, without an invitation', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s {net("a")["state"]}'); result('same addresses, network and members', kept() == was, str(kept()))
+    r = elo('a', 'pause', one, '1', ok=False).strip(); time.sleep(1); result('and nothing turns it off', r == 'err command' and net('a')['state'] == 'member' and pr('b', 'Ana')['up'], f'{r} {net("a")["state"]}')
+    elo('a', 'mute', one, '1'); result('the settings do not speak of it any more', 'paused' not in open(f'{T}/a.state').read())
 def invite_text():
     """an invitation of Ana, for a code that nobody has"""
     import base64, hashlib

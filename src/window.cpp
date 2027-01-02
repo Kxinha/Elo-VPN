@@ -385,7 +385,6 @@ static QString problem(const QString &e)
     if (e == "no_remote") return T("Remote access needs Elo 0.25.0 on both PCs.", "O acesso remoto precisa do Elo 0.25.0 nos dois PCs.");
     if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
     if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
-    if (e == "paused") return T("This network is turned off on this PC. Turn it on first, with a right click on its name.", "Esta rede está desligada neste PC. Ligue antes, com o botão direito no nome dela.");
     if (e == "off") return T("You are disconnected", "Você está desconectado");
     if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
     if (e == "gone") return T("This is no longer offered.", "Isto não está mais disponível.");
@@ -779,7 +778,7 @@ public:
     // of a network: whether it has a group to talk with, and a call going on
     static bool gathers(const QJsonObject &d) { return d["state"] == "member" && (d["group"].toObject()["can"].toInt() || news(d) || calls(d)); }
     static int calls(const QJsonObject &d) { QJsonObject g = d["group"].toObject(); return int(g["who"].toArray().size()) + g["in"].toBool(); }
-    static int plus(const QJsonObject &d) { return d["mine"].toBool() && d["state"] != "paused" ? 46 : 16; } // from the right edge to what is left of the plus
+    static int plus(const QJsonObject &d) { return d["mine"].toBool() ? 46 : 16; } // from the right edge to what is left of the plus
     static constexpr int Spot = 32;
     static int news(const QJsonObject &d) { return d["unread"].toInt(); }
     static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d); }
@@ -848,7 +847,7 @@ public:
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
             if (d["mute"].toBool()) draw_silence(g, QPointF(right - nw - 15, r.center().y() + .5)), right -= 22;
-            put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, d["state"] == "paused" ? look::soft : look::text, d["name"].toString());
+            put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, look::text, d["name"].toString());
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
             if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
@@ -2629,18 +2628,12 @@ public:
                 act(T("Move down", "Descer"), [=, this] { shift(id, 1); }), m.actions().constLast()->setEnabled(here < n - 1);
                 m.addSeparator();
             }
-            if (bool paused = d["state"] == "paused"; paused || d["state"] == "member") {
-                act(paused ? T("Turn on", "Ligar") : T("Turn off on this PC", "Desligar neste PC"), [=, this] { order("pause " + id + (paused ? " 0" : " 1")); });
-                m.addSeparator();
-            }
             if (d["state"] == "member") {
                 bool mute = d["mute"].toBool();
                 act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
                 m.addSeparator();
             }
-            if (d["mine"].toBool() && d["state"] == "paused")
-                act(T("Delete network…", "Apagar rede…"), [=, this] { sure(T("Delete network", "Apagar rede"), T("Delete ", "Apagar ") + nm + "?", T("It is turned off here, so the members will not hear of it. Turn it on first to end it for everybody.", "Ela está desligada aqui, então os membros não vão ficar sabendo. Ligue antes para acabar com ela para todos."), T("Delete", "Apagar"), "leave " + id); });
-            else if (d["mine"].toBool()) {
+            if (d["mine"].toBool()) {
                 act(T("Invite friends…", "Convidar amigos…"), [=, this] { show_dialog(new InviteDialog(s, this, id)); });
                 act(T("Rename…", "Renomear…"), [=, this] { show_dialog(new NameDialog(this, T("Rename network", "Renomear rede"), T("The new name reaches all members.", "O nome novo chega a todos os membros."), nm, T("Rename", "Renomear"), [=, this](const QString &t) { order("rename " + id + " " + t); })); });
                 act(T("Cancel sent invitations", "Cancelar convites enviados"), [=, this] { order("reinvite " + id), toast->say(T("Invitations sent before no longer work", "Os convites já enviados não valem mais")); });
@@ -2741,9 +2734,9 @@ public:
             int up = 0, all = int(n["members"].toArray().size());
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
-            n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : st == "paused" ? T("off", "desligada") : QString();
+            n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : QString();
             t->setData(0, Kind, KNet), t->setData(0, Data, n);
-            if (again && n["mine"].toBool() && st != "paused") {
+            if (again && n["mine"].toBool()) {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
                 l->setContentsMargins(0, ni > 1 ? Lines::Gap : 2, Lines::Side + 9, 0), l->addStretch();
@@ -2785,9 +2778,6 @@ public:
             }
             if (st == "joining") {
                 if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Details…", "Detalhes…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});
-            } else if (st == "paused") {
-                int o_ = n["others"].toInt();
-                if (again) buttons(line(KNote, {{"text", o_ == 1 ? T("1 friend, not connected", "1 amigo, sem conexão") : QString::number(o_) + T(" friends, not connected", " amigos, sem conexão")}}), {{T("Turn on", "Ligar"), [this, id] { order("pause " + id + " 0"); }}});
             } else if (st == "out") line(KNote, {{"text", T("You are no longer in this network", "Você não está mais nesta rede")}});
             else {
                 // who is online first, then by name; the place of each line may change, the lines do not

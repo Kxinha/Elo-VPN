@@ -12,7 +12,7 @@
 # removes Elo, "uninstall --purge" also its networks and keys.
 #
 #   ELO_MIRROR=gitlab    download from GitLab
-#   ELO_VERSION=0.28.0   that version instead of the newest one
+#   ELO_VERSION=0.28.1   that version instead of the newest one
 #   ELO_NO_START=1       do not open Elo at the end
 #   ELO_URL=...          another folder with the files of a release
 set -eu
