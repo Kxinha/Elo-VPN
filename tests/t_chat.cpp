@@ -21,6 +21,13 @@ static bool until(std::function<bool()> f, int ms = 8000)
     }
     return f();
 }
+static void enable_downloads(Settings &set)
+{
+    set.downloads->click();
+    for (auto *q : set.findChildren<QDialog *>()) if (dynamic_cast<SureDialog *>(q) && q->isVisible())
+        for (auto *b : q->findChildren<QPushButton *>()) if (b->text() == "Enable") b->click();
+    ok("automatic downloads enabled after the warning", set.downloads->isChecked());
+}
 static QByteArray sum(const QString &p)
 {
     QFile f(p);
@@ -67,7 +74,7 @@ int main(int argc, char **argv)
                     seen << i->key;
                     Chats::file().setValue("files/ask", true);
                     Settings set(w.s, w.u, &w);
-                    set.downloads->click();
+                    enable_downloads(set);
                     make(d + "/got/auto.txt", 1);
                     k->pen->setPlainText("pronto"), k->go->click();
                 }

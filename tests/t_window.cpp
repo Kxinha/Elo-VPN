@@ -391,8 +391,6 @@ int main(int argc, char **argv)
         ok("the limit is kept by the service", until([&] { return a.s->now["carry_max"].toInt() == 10; }));
         until([&] { return !open(); }), st->relay->click();
         ok("off again without a question", told("carry", false) && until([&] { return !st->relay->isChecked() && st->most_row->isHidden(); }) && !open());
-    }
-    {
         auto tip = [] { for (auto *w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) return static_cast<QLabel *>(w); return static_cast<QLabel *>(nullptr); };
         st->tabs->setCurrentIndex(Settings::Direct), QCoreApplication::processEvents();
         QEnterEvent in(QPointF(9, 9), QPointF(9, 9), QPointF(st->why_help->mapToGlobal(QPoint(9, 9))));
@@ -410,11 +408,26 @@ int main(int argc, char **argv)
         }
         QToolTip::hideText(), st->tabs->setCurrentIndex(Settings::Network), st->activateWindow(); // no window manager here gives it back after the question
         ok("automatic downloads start off, below games", st->downloads->isVisible() && !st->downloads->isChecked() && st->downloads->mapTo(st, QPoint()).y() > st->lan->mapTo(st, QPoint()).y());
+        auto off = [&] { return !st->downloads->isChecked() && !Chats::auto_since(a.s->now["id"].toString()); };
         st->downloads->click();
+        q = asks();
+        ok("the warning comes before granting permission", q && off() && [&] { for (auto *l : q->findChildren<QLabel *>()) if (l->text().contains("without warning") && l->text().contains("groups")) return true; return false; }());
+        auto *focus = q ? qobject_cast<QPushButton *>(q->focusWidget()) : nullptr;
+        ok("Cancel has focus", focus && focus->text() == "Cancel");
+        if (q) press(q, "Cancel");
+        ok("Cancel leaves downloads off", until([&] { return !open(); }) && off());
+        st->downloads->click();
+        if ((q = asks())) press(q, "Enable");
         ok("the choice stays when settings reopen", st->downloads->isChecked() && Settings(a.s, a.u, &a).downloads->isChecked());
         ok("a new installation starts off even in the same user account", !Settings(b.s, b.u, &b).downloads->isChecked());
+        until([&] { return !open(); });
         st->downloads->click();
-        ok("back to asking", !st->downloads->isChecked() && !Chats::auto_since(a.s->now["id"].toString()));
+        ok("back to asking without another dialog", off() && !open());
+        st->downloads->click();
+        ok("enabling again requires confirmation", (q = asks()) && off());
+        if (q) QTest::keyClick(q, Qt::Key_Escape);
+        ok("Escape leaves downloads off", until([&] { return !open(); }) && off());
+        st->activateWindow();
     }
     st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));

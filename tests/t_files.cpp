@@ -116,7 +116,7 @@ int main(int argc, char **argv)
     if (!bob) {
         DO("the video that was not wanted stays away", is("filme.mp4", "refused") && !shows("filme.mp4") && bubble("filme.mp4")->yes->isHidden() && !QFileInfo::exists(d + "/got/filme.mp4"), bubble("filme.mp4")->sub->text());
         Settings set(w.s, w.u, &w);
-        set.downloads->click();
+        enable_downloads(set);
         screenshot();
         DO("only new group files download automatically", is("som.mp3", "wait") && is("big.bin", "wait") && !QFileInfo::exists(d + "/got/big.bin"));
     } else {

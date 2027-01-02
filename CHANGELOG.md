@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.29.1
+
+- Elo now asks you to confirm before turning on Auto-download files. The warning explains that new files from private chats and groups will download without asking first. This setting stays off by default.
+
 ## 0.29.0
 
 - You can now turn on Auto-download files in Settings → Network. Elo then saves new files from private chats and groups without asking, even when only the tray icon is open.

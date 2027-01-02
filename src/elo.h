@@ -14,7 +14,7 @@
 #endif
 
 #ifndef ELO_VERSION /* the tests build another one */
-#define ELO_VERSION "0.29.0"
+#define ELO_VERSION "0.29.1"
 #endif
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96

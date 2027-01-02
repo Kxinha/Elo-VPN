@@ -2186,6 +2186,26 @@ public:
         q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
     }
     static QString relay_name() { return T("Use my connection as a relay", "Usar minha conexão como relay"); }
+    void toggle_downloads()
+    {
+        const QString id = s->now["id"].toString();
+        if (id.isEmpty()) return;
+        if (downloads->isChecked()) {
+            Chats::file().setValue("files/autoSince", 0);
+            downloads->set(false);
+            return;
+        }
+        auto *q = new SureDialog(this, downloads->accessibleName(), T("Enable automatic downloads?", "Ativar downloads automáticos?"),
+            T("Elo will automatically download files from all private chats and groups without warning you or asking first, even when Elo is in the tray.\n\nFiles may be unsafe or fill up your disk. Only enable this if you trust everyone in your networks.",
+              "O Elo vai baixar automaticamente os arquivos de todas as conversas privadas e grupos, sem avisar antes nem pedir sua confirmação, mesmo quando estiver na bandeja.\n\nOs arquivos podem ser perigosos ou encher o disco. Só ative se confiar em todos nas suas redes."),
+            T("Enable", "Ativar"), [this, id] {
+                if (s->now["id"].toString() != id) return;
+                Chats::file().setValue("files/autoFor", id);
+                Chats::file().setValue("files/autoSince", QDateTime::currentMSecsSinceEpoch());
+                downloads->set(true);
+            });
+        q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
+    }
     static QHBoxLayout *option(const QString &t, const QString &sub, QWidget *w)
     {
         auto *h = new QHBoxLayout;
@@ -2239,12 +2259,7 @@ public:
         downloads->setAccessibleName(T("Auto-download files", "Baixar arquivos automaticamente"));
         c->in->addSpacing(4);
         c->in->addLayout(option(downloads->accessibleName(), T("Save files from all chats and groups without asking.", "Salva arquivos de todas as conversas e grupos sem perguntar."), downloads));
-        connect(downloads, &QAbstractButton::clicked, this, [this] {
-            const QString id = s->now["id"].toString();
-            Chats::file().setValue("files/autoFor", id);
-            Chats::file().setValue("files/autoSince", downloads->isChecked() ? 0 : QDateTime::currentMSecsSinceEpoch());
-            downloads->set(Chats::auto_since(id) > 0);
-        });
+        connect(downloads, &QAbstractButton::clicked, this, &Settings::toggle_downloads);
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
             auto *h = option(t, sub, w);
