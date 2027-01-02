@@ -224,6 +224,7 @@ static void group_text(struct net *n, struct peer *p, const uint8_t *b, int len)
     for (int k = 18; k < head; k++) i->size = i->size << 8 | b[k];
     group_show(-1, t, i);
     for (int k = 0; k < MAX_CLIENTS; k++) if (greading[k].on && !memcmp(greading[k].net, t->net, 8)) return;
+    if (file) clients_event("files\n"); /* independent of the sound and notice, even when muted */
     t->unread++, t->untold = 1, dirty = 1;
     group_tell(t);
 }

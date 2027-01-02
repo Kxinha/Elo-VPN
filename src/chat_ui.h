@@ -657,6 +657,14 @@ public:
     explicit Chats(Service *sv);
     ~Chats() override;
     static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    // The service sends the chat history when a window starts, including old
+    // offers. Only accept files that arrived here after the user opted in.
+    static qint64 auto_since(const QString &id)
+    {
+        // A fresh installation can have the same home directory as the old one.
+        if (id.isEmpty() || file().value("files/autoFor").toString() != id) return 0;
+        return file().value("files/autoSince", 0).toLongLong();
+    }
     static bool ask() { return file().value("files/ask", true).toBool(); }
     static QString folder()
     {
@@ -672,7 +680,7 @@ public:
         closed = true, closed_at.start();
         QTimer::singleShot(Offers + 1000, this, &Chats::leave), leave();
     }
-    void only_serve() // there is no window: it goes away by itself when the friend does
+    void only_serve() // the tray woke us for a transfer or remote access
     {
         closed = moving = true, closed_at.start();
         QTimer::singleShot(15000, this, [this] { moving = false, leave(); });
@@ -682,7 +690,7 @@ public:
         if (voice->busy() || mine || serving || !writing.isEmpty()) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
         for (const auto &l : groups) for (const ItemP &i : l) {
-            if (!i->sends.empty() || (i->state == "going" && i->job)) return true;
+            if (!i->sends.empty() || (i->open() && i->job)) return true;
             if (i->offered() && paths.contains(i->key.mid(8)) && (!i->reach || i->got < i->reach) && !(closed && closed_at.hasExpired(Offers))) return true;
         }
         return false;
@@ -811,6 +819,8 @@ private:
     static void run_away(Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); } // they end in the thread of the interface
     void tell_group();
     void placed(const ItemP &i, const QJsonObject &o, const QString &key, const QString &tell);
+    void auto_download(const QString &peer, const ItemP &i);
+    void save_in_folder(const QString &peer, const ItemP &i, std::function<void(QString)> bad);
     void complain(const QString &peer, const QString &e);
     bool open_door(const QString &peer, const ItemP &i, std::shared_ptr<Job> job, std::function<Job::End(Job &, int door, quint32 from)> f, std::function<void(QString)> bad);
     void run(const QString &peer, const ItemP &i, std::function<Job::End(Job &)> f)
@@ -1101,6 +1111,7 @@ inline void Chats::said(const QJsonObject &o)
     }
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
     changed(peer, i);
+    if (was.isEmpty()) auto_download(peer, i);
     if (serving && serving->item == i) rights();
     if (!i->mine && i->state == "wait" && i->remote > "0" && !i->job) serve(peer, i, i->remote.toInt(), remote::file().value("remote/sound", true).toBool(), remote::first()); // the person said yes to this friend long ago
     leave();
@@ -1214,11 +1225,26 @@ inline void Chats::sweep()
     for (const auto *h : {&all, &groups}) for (const auto &l : *h) for (const ItemP &i : l) if (!i->path.isEmpty()) used << QFileInfo(i->path).absoluteFilePath();
     for (const QFileInfo &f : QDir(pasted()).entryInfoList(QDir::Files)) if (!used.contains(f.absoluteFilePath()) && f.lastModified().secsTo(QDateTime::currentDateTime()) > 60) QFile::remove(f.absoluteFilePath());
 }
+inline void Chats::auto_download(const QString &peer, const ItemP &i)
+{
+    if (i->mine || i->file.isEmpty() || i->live() || i->state != "wait" || i->job) return;
+    qint64 since = auto_since(s->now["id"].toString());
+    if (since <= 0 || i->at <= since) return;
+    save_in_folder(peer, i, [this, peer, i](const QString &e) {
+        i->why = e, put(peer, i), leave(); // the person can still accept it by hand
+    });
+}
+inline void Chats::save_in_folder(const QString &peer, const ItemP &i, std::function<void(QString)> bad)
+{
+    QString dir = folder();
+    if (!QDir().mkpath(dir)) return bad(reason(Job::NoWrite));
+    start(peer, i, QDir(dir).filePath(QFileInfo(i->file).fileName()), false, bad);
+}
 inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad)
 {
-    QString name = QFileInfo(i->file).fileName(), dir = ask() ? file().value("files/last", folder()).toString() : folder();
+    if (!ask()) return save_in_folder(peer, i, bad);
+    QString name = QFileInfo(i->file).fileName(), dir = file().value("files/last", folder()).toString();
     if (!QDir(dir).exists() && (dir != folder() || !QDir().mkpath(dir))) dir = folder(), QDir().mkpath(dir);
-    if (!ask()) return start(peer, i, dir + "/" + name, false, bad);
     auto *d = new QFileDialog(over, T("Save the file", "Salvar o arquivo"), dir);
     d->setAttribute(Qt::WA_DeleteOnClose), d->setAcceptMode(QFileDialog::AcceptSave), d->setFileMode(QFileDialog::AnyFile), d->selectFile(name);
     connect(d, &QFileDialog::fileSelected, this, [this, peer, i, bad](const QString &p) {
@@ -1229,9 +1255,10 @@ inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, st
 }
 inline void Chats::start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad)
 {
-    if (!i->net.isEmpty() && (i->state == "cancelled" || i->state == "failed") && i->job && i->job->end != Job::Running) i->job.reset(), i->why.clear();
+    if (!i->net.isEmpty() && (i->state == "cancelled" || i->state == "failed") && i->job && i->job->end != Job::Running) i->job.reset();
     else if (i->state != "wait") return;
     if (i->job) return;
+    i->why.clear();
     QStorageInfo disk(QFileInfo(path).path());
     if (disk.isValid() && disk.bytesAvailable() < i->size) return bad(T("It does not fit there. Missing ", "Não cabe aí. Faltam ") + bytes_of(double(i->size - disk.bytesAvailable())));
     auto job = std::make_shared<Job>();

@@ -294,6 +294,7 @@ static void arrived(struct talk *t, struct item *i)
         return;
     }
     for (int k = 0; k < CHAT_CLIENTS; k++) if (reading[k].on && !memcmp(reading[k].id, t->id, 4)) return;
+    if (i->file == 1) chat_notice("files\n"); /* wake the receiver even when notices are grouped */
     t->unread++, t->untold = 1;
     chat_changed();
     tell(t);

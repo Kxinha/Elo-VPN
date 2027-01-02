@@ -226,6 +226,8 @@ static void line(char *l)
         busy = 0, sscanf(l + 6, "%d %d %d %d", &net_on, &n_up, &n_all, &busy), draw(NIM_MODIFY), over(told);
     } else if (!strcmp(l, "look")) {
         look_end(), looking = unseen(L"--look", L"");
+    } else if (!strcmp(l, "files")) {
+        start_window(L"--files");
     } else if (!strncmp(l, "online ", 7)) {
         friends_online(l + 7);
     } else if (!strncmp(l, "joined ", 7)) {
@@ -285,7 +287,7 @@ static void dial(void)
 }
 
 /* ------------------------------------------------------------- the window */
-static void start_window(const wchar_t *how) /* how: "--serve", out of sight */
+static void start_window(const wchar_t *how) /* "--serve" and "--files" stay out of sight */
 {
     wchar_t p[MAX_PATH + 20], c[MAX_PATH + 60];
     STARTUPINFOW si = {.cb = sizeof si};

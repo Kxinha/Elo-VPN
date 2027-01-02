@@ -2126,7 +2126,7 @@ public:
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     QLabel *upstate = label("", look::faint, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
-    Switch *asks = new Switch, *embeds = new Switch;
+    Switch *asks = new Switch, *embeds = new Switch, *downloads = new Switch;
     QLabel *where = label("", look::faint, .93);
     QPushButton *move_it = button(T("Change…", "Mudar…"));
     Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
@@ -2236,6 +2236,15 @@ public:
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
+        downloads->setAccessibleName(T("Auto-download files", "Baixar arquivos automaticamente"));
+        c->in->addSpacing(4);
+        c->in->addLayout(option(downloads->accessibleName(), T("Save files from all chats and groups without asking.", "Salva arquivos de todas as conversas e grupos sem perguntar."), downloads));
+        connect(downloads, &QAbstractButton::clicked, this, [this] {
+            const QString id = s->now["id"].toString();
+            Chats::file().setValue("files/autoFor", id);
+            Chats::file().setValue("files/autoSince", downloads->isChecked() ? 0 : QDateTime::currentMSecsSinceEpoch());
+            downloads->set(Chats::auto_since(id) > 0);
+        });
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
             auto *h = option(t, sub, w);
@@ -2258,7 +2267,7 @@ public:
         d->in->addLayout(option(T("Updates", "Atualizações"), T("To connect, all friends need the newest version. Elo looks for it by itself.", "Para se conectar, todos precisam da versão mais nova. O Elo procura sozinho."), look_now));
         d->in->addWidget(upstate);
         auto *e = new Card;
-        e->in->addLayout(option(T("Ask where to save", "Perguntar onde salvar"), T("Off, the files you accept go to this folder.", "Desligado, os arquivos que você aceitar vão para esta pasta."), asks));
+        e->in->addLayout(option(T("Ask where to save", "Perguntar onde salvar"), T("When you click Accept. Automatic downloads always go here.", "Ao clicar em Aceitar. Downloads automáticos sempre vão para esta pasta."), asks));
         auto *fh = new QHBoxLayout;
         fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -2390,6 +2399,7 @@ public:
         const QJsonObject &o = s->now;
         news(), picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
+        downloads->setEnabled(!o["id"].toString().isEmpty()), downloads->set(Chats::auto_since(o["id"].toString()) > 0);
         help->set(o["meet"].toBool()), help->setEnabled(o.contains("meet"));
         relay->set(o["carry"].toBool()), relay->setEnabled(o.contains("meet"));
         if (int m = o["carry_max"].toInt(); m != most->currentData().toInt()) {
@@ -2818,6 +2828,8 @@ int main(int argc, char **argv)
     (void)WSAStartup(MAKEWORD(2, 2), &sockets);
 #endif
     if (argc > 2 && !strcmp(argv[1], "--play")) return sounds::play(argv[2]);
+    bool files = argc > 1 && !strcmp(argv[1], "--files");
+    if (files && Chats::file().value("files/autoSince", 0).toLongLong() <= 0) return 0;
     if (argc > 1 && !strcmp(argv[1], "--look")) { // the icon asks for it when no window is open: which version is the newest one?
         QCoreApplication app(argc, argv);
         Updater u(nullptr);
@@ -2856,8 +2868,8 @@ int main(int argc, char **argv)
         else to_front(&w);
     });
 #endif
-    // the icon starts it so when a friend who needs no question comes in and no window is open
-    if (argc > 1 && !strcmp(argv[1], "--serve")) w.chats->only_serve();
+    // The tray can start a transfer or remote access without showing a window.
+    if (files || (argc > 1 && !strcmp(argv[1], "--serve"))) w.chats->only_serve();
     else w.show();
     if (w.isVisible() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
     // tests: accept the new version without a click (the system still asks for the password)

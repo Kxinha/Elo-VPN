@@ -108,14 +108,17 @@ int main(int argc, char **argv)
     DO("the photo comes and is seen", until([&] { return is("foto.jpg", "done") && shows("foto.jpg"); }, 20000) && sum(d + "/got/foto.jpg") == sum(from + "/photo.jpg"));
     auto pasted = [&]() -> FileBubble * { for (const ItemP &i : c.groups[id]) if (i->file.startsWith("Picture ")) return dynamic_cast<FileBubble *>(k->shown.value(i->key)); return nullptr; };
     auto screenshot = [&] { // Ana pastes it when the large one is there
-        until([&] { return pasted() && pasted()->i->state == "wait"; }, 40000);
-        if (pasted()) pasted()->yes->click();
+        until([&] { return pasted() && (!bob || pasted()->i->state == "wait"); }, 40000);
+        if (bob && pasted()) pasted()->yes->click();
         DO("a pasted screenshot comes and is seen", until([&] { return pasted() && pasted()->i->state == "done" && pasted()->view && pasted()->i->media->known; }, 10000) && QImage(pasted()->i->place()).size() == QSize(1600, 900), pasted() ? pasted()->i->file + " " + pasted()->i->state : QString("none"));
     };
     until([&] { return file("som.mp3") && file("doc.bin") && file("big.bin"); });
     if (!bob) {
         DO("the video that was not wanted stays away", is("filme.mp4", "refused") && !shows("filme.mp4") && bubble("filme.mp4")->yes->isHidden() && !QFileInfo::exists(d + "/got/filme.mp4"), bubble("filme.mp4")->sub->text());
+        Settings set(w.s, w.u, &w);
+        set.downloads->click();
         screenshot();
+        DO("only new group files download automatically", is("som.mp3", "wait") && is("big.bin", "wait") && !QFileInfo::exists(d + "/got/big.bin"));
     } else {
         DO("the video comes and is seen", until([&] { return is("filme.mp4", "done") && shows("filme.mp4"); }, 20000) && sum(d + "/got/filme.mp4") == sum(from + "/h264.mp4"), bubble("filme.mp4")->sub->text());
         auto *v = bubble("filme.mp4")->view.data();
@@ -157,8 +160,8 @@ int main(int argc, char **argv)
     DO("what was taken back cannot be fetched", until([&] { return is("doc.bin", "gone"); }) && bubble("doc.bin")->yes->isHidden(), bubble("doc.bin")->sub->text());
     if (bob) say("ok");
     until([&] { return said("fechei"); }, 20000);
-    bubble("late.bin")->yes->click();
-    DO("fetched from who closed the windows", until([&] { return is("late.bin", "done"); }, 15000) && QFileInfo(d + "/got/late.bin").size() == 3 << 20);
+    if (bob) bubble("late.bin")->yes->click();
+    DO(bob ? "fetched from who closed the windows" : "another file downloaded automatically", until([&] { return is("late.bin", "done"); }, 15000) && QFileInfo(d + "/got/late.bin").size() == 3 << 20);
     until([&] { return said("tchau"); }, 15000);
     return bad;
 }

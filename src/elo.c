@@ -12,7 +12,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.28.1"
+#define ELO_VERSION "0.29.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -348,6 +348,8 @@ static void svc_line(const char *l)
         refresh_ui(), over(told);
     } else if (rt_streq(l, "look")) {
         if (look_pid <= 0) look_pid = unseen("--look", 0);
+    } else if (rt_streq(l, "files")) {
+        start_window(0, "--files");
     } else if (rt_startswith(l, "online ")) {
         friends_online(l + 7);
     } else if (rt_startswith(l, "joined ")) {
@@ -390,7 +392,7 @@ static void svc_read(void)
 }
 
 /* ------------------------------------------------------------ the window */
-static void start_window(int has_token, const char *how) /* how: "--serve", out of sight */
+static void start_window(int has_token, const char *how) /* "--serve" and "--files" stay out of sight */
 {
     static char tok[300];
     if (window_pid > 0) { /* already open: it shows itself again */

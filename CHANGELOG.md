@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.29.0
+
+- You can now turn on Auto-download files in Settings → Network. Elo then saves new files from private chats and groups without asking, even when only the tray icon is open.
+- This is off by default. Choose the folder in Settings → General. If a file with the same name is already there, Elo keeps both.
+
 ## 0.28.1
 
 - Turn off on this PC is gone from the menu of a network, and so is the command elod pause. If you had turned a network off, it is on again after this update, with the same friends and without a new invitation.

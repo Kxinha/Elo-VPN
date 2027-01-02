@@ -3713,6 +3713,7 @@ static char *status(void)
     jstr(b, cap, &n, run_error);
     ADD("\",\"name\":\"");
     jstr(b, cap, &n, my_name);
+    ADD("\",\"id\":\"%02x%02x%02x%02x", my_id[0], my_id[1], my_id[2], my_id[3]);
     ADD("\",\"photo\":\"%s", mine_photo ? mine_photo->hex : "");
     char code[CODE_MAX];
     guest_code(code);

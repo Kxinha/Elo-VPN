@@ -1102,6 +1102,7 @@ def part_muted():
     heard('b', .3), heard('c', .3)
     result('turned off', W['b'].ask(f'mute {n} 1') == 'ok' and W['b'].until(lambda w: g(w)['mute']) and not g(W['a'])['mute'])
     W['a'].ask(f'gsay {n} oi'); b, c = heard('b'), heard('c'); result('a message: no notice here, but it is there to read', 'msg ' not in b and 'msg ' in c and W['b'].until(lambda w: g(w)['unread'] == 1), repr(b))
+    W['a'].ask(f'goffer {n} 00000000000000f1 7 mapa.zip'); b = heard('b'); result('a muted group wakes the file receiver silently', 'files\n' in b and 'file ' not in b, repr(b))
     W['a'].ask(f'gcall {n}'); b, c = heard('b'), heard('c'); result('a call does not ring here, and can be joined', 'ring ' not in b and 'ring ' in c and W['b'].until(lambda w: len(g(w)['group']['who']) == 1) and not g(W['b'])['group']['ring'], repr(b)); W['a'].ask('gleave')
     W['a'].ask(f'gshare {n} 00000000000000b1 2'); b, c = heard('b'), heard('c'); result('a shared screen is not announced here', 'screen ' not in b and 'screen ' in c, repr(b)); W['a'].ask('gunshare')
     i = st('b')['peers'][0]['id']; a = pr('b', 'Ana')['id']; elo('a', 'say', next(p['id'] for p in st('a')['peers'] if p['name'] == 'Bob'), 'só para você'); result('what a friend writes only to me still comes', f'msg {a}' in heard('b'))

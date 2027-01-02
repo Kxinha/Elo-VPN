@@ -409,6 +409,12 @@ int main(int argc, char **argv)
             ok("every option about connecting has its question mark", w->isVisible() && until([&] { return tip() && tip()->text() == w->toolTip() && tip()->text().contains("Is it safe?"); }));
         }
         QToolTip::hideText(), st->tabs->setCurrentIndex(Settings::Network), st->activateWindow(); // no window manager here gives it back after the question
+        ok("automatic downloads start off, below games", st->downloads->isVisible() && !st->downloads->isChecked() && st->downloads->mapTo(st, QPoint()).y() > st->lan->mapTo(st, QPoint()).y());
+        st->downloads->click();
+        ok("the choice stays when settings reopen", st->downloads->isChecked() && Settings(a.s, a.u, &a).downloads->isChecked());
+        ok("a new installation starts off even in the same user account", !Settings(b.s, b.u, &b).downloads->isChecked());
+        st->downloads->click();
+        ok("back to asking", !st->downloads->isChecked() && !Chats::auto_since(a.s->now["id"].toString()));
     }
     st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));

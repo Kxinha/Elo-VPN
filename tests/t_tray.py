@@ -43,6 +43,7 @@ r = say('ring 51b2c3d4\tCarol'); ok('voice call at the tray', r[-1][3] == 'Carol
 ring = lambda: sp.run(['pgrep', '-fx', 'sleep 31.5'], capture_output=True).returncode == 0
 played = lambda: open(f'{D}/window.log').read().split('\n'); ok('it plays the sounds, and tells the desktop to play none', played().count('--play message') == 3 and played().count('--play ringing') == 1 and all(x[6].get('suppress-sound') for x in r), played())
 ok('rings until somebody answers', ring()); say('hush'); ok('and then no more', not ring())
+r = say('files'); ok('checks for automatic downloads without another notification', '--files' in played() and len(r) == 4)
 r = say('online 1 1 a1b2c3d4\tBob\tSexta <à> noite'); ok('a friend online', r[-1][3].startswith('Bob ') and 'online' in r[-1][3] and 'Sexta &lt;à&gt; noite' in r[-1][4] and r[-1][6].get('suppress-sound'), r[-1][3:5])
 r = say('online 1 3 a1b2c3d4\tBob, Ana, Cid\t'); ok('several at once: one notice', r[-1][3].startswith('3 ') and r[-1][4] == 'Bob, Ana, Cid', r[-1][3:5])
 n = len(r); r = say('online 0 1 a1b2c3d4\tBob\tx'); ok('without a notice, only the sound', len(r) == n and played().count('--play online') == 3)

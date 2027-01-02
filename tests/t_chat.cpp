@@ -63,6 +63,26 @@ int main(int argc, char **argv)
                 auto *b = dynamic_cast<FileBubble *>(k->shown.value(i->key));
                 if (!i->mine && i->text == "tchau") return ok("nothing half written is left", QDir(d + "/got").entryList({"*.part"}, QDir::Files).isEmpty(), QDir(d + "/got").entryList(QDir::Files).join(' ')), bad;
                 if (!i->mine && i->text.startsWith("off") && !seen.contains(i->key)) seen << i->key, w.order("off"), QTimer::singleShot(1200, &w, [&] { w.order("on"); });
+                if (!i->mine && i->text == "auto" && !seen.contains(i->key)) {
+                    seen << i->key;
+                    Chats::file().setValue("files/ask", true);
+                    Settings set(w.s, w.u, &w);
+                    set.downloads->click();
+                    make(d + "/got/auto.txt", 1);
+                    k->pen->setPlainText("pronto"), k->go->click();
+                }
+                if (i->file == "auto.txt") {
+                    if (i->state == "done" && !seen.contains(i->key)) {
+                        seen << i->key;
+                        ok("automatic download without a save dialog", !k->findChild<QFileDialog *>() && i->place() == d + "/got/auto (2).txt");
+                        Settings set(w.s, w.u, &w);
+                        set.downloads->click();
+                        ok("manual save preference preserved", Chats::ask() && !Chats::auto_since(w.s->now["id"].toString()));
+                        Chats::file().setValue("files/ask", false);
+                        k->pen->setPlainText("manual"), k->go->click();
+                    }
+                    continue; // no click on Accept
+                }
                 if (b && i->file.startsWith("ask") && i->state == "wait" && !i->job) { // the question where to save
                     Chats::file().setValue("files/ask", true);
                     if (auto *q = k->findChild<QFileDialog *>()) {
@@ -103,6 +123,11 @@ int main(int argc, char **argv)
     OK("refused", until([&] { return is("no.txt", "refused"); }) && !QFileInfo::exists(got + "no.txt"));
     k->offer({make(d + "/ask.txt", 777)});
     OK("saved where the friend chose", until([&] { return is("ask.txt", "done"); }) && sum(got + "other/chosen.txt") == sum(d + "/ask.txt"));
+    k->pen->setPlainText("auto"), k->go->click();
+    auto heard = [&](const char *t) { for (const ItemP &i : c.all[id]) if (!i->mine && i->text == t) return true; return false; };
+    OK("the receiver turned on automatic downloads", until([&] { return heard("pronto"); }));
+    k->offer({make(d + "/auto.txt", 4096)});
+    OK("downloaded automatically without replacing a file", until([&] { return heard("manual") && is("auto.txt", "done"); }) && QFileInfo(got + "auto.txt").size() == 1 && sum(got + "auto (2).txt") == sum(d + "/auto.txt"));
     k->offer({make(d + "/cancel.bin", size)});
     OK("cancelled by who sends", until([&] { return is("cancel.bin", "going") && file("cancel.bin")->job && file("cancel.bin")->job->done > size / 10; }) && (static_cast<FileBubble *>(k->shown[file("cancel.bin")->key])->no->click(), until([&] { return is("cancel.bin", "cancelled"); })));
     k->offer({make(d + "/stop.bin", size)});

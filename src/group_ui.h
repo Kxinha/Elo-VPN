@@ -276,11 +276,14 @@ inline void Chats::group_said(const QJsonObject &o)
         if (!i->mine) i->who = o["name"].toString();
         if (l.size() > 500) l.removeFirst();
     }
+    bool fresh = i->state.isEmpty();
     i->state = o["state"].toString(), i->reach = o["reach"].toInt();
     placed(i, o, o["key"].toString(), "gpath " + net + " " + i->from() + " " + o["key"].toString());
     if (i->job && i->state != "going" && i->state != "done") i->job->stop = true;
     if (i->state == "gone") for (const auto &j : i->sends) j->stop = true;
-    group_put(i), leave();
+    group_put(i);
+    if (fresh) auto_download(net, i);
+    leave();
 }
 inline void Chats::group_put(const ItemP &i) { if (auto *w = static_cast<GroupWindow *>(rooms.value(i->net))) w->put(i); }
 // a friend accepted a file of mine: a copy goes to the window of that friend
