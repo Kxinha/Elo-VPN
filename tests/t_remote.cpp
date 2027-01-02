@@ -620,7 +620,9 @@ int main(int argc, char **argv)
         k->used->findChild<QPushButton *>("halt")->click();
         OK("stopped here: at once, and nothing is left", !c.serving && !k->used->isVisible() && until([&] { return !alive && is("cancelled"); }), item()->state);
         // a no
-        OK("asked again, and refused", until([&] { return is("wait"); }, 20000) && bubble(false) && until([&] { return is("refused"); }));
+        until([&] { return is("wait"); }, 20000);
+        const ItemP no = item(); // this one: the friend asks again at once, and then the last one is another
+        OK("asked again, and refused", no && no->state == "wait" && bubble(false) && until([&] { return no->state == "refused"; }));
         // the desktop says no
         until([&] { return is("wait"); }, 20000), refuses = true, bubble(true), d = dialog(k);
         if (d) d->yes->click();
@@ -986,7 +988,9 @@ int main(int argc, char **argv)
         const bool stays = number(2)->isChecked();
         answer(2), answer(1);
         OK("a late answer does not take the number back, and a change on that side counts", stays && number(1)->isChecked());
-        view()->turn_to(2), seen(2), answer(2), view()->turn_to(1), view()->j->wire->say('s', 2); // as if that PC did not want to
+        view()->turn_to(2), seen(2), answer(2);
+        until([] { const qint64 end = (ticks() + 3100) % 1000; return end > 105 && end < 140; }); // the worst moment: a timer that is not precise comes up to 5 % early, to share the whole second with others
+        view()->turn_to(1), view()->j->wire->say('s', 2); // as if that PC did not want to
         OK("a wish that does not come true is given up", number(1)->isChecked() && until([&] { return number(2)->isChecked(); }, 5000));
         view()->turn_to(0), seen(0);
     }

@@ -517,7 +517,7 @@ public:
     {
         if (many < 2 || ended) return;
         shows = (n + many) % many, wish.start(), tab->screens(tab->had, shows), j->wire->say('s', shows);
-        QTimer::singleShot(3100, this, [this] { if (!ended && wish.isValid()) learn(); });
+        QTimer::singleShot(3100, Qt::PreciseTimer, this, [this] { if (!ended && wish.isValid()) learn(); }); // another kind may come before the 3000 of learn()
     }
     // For a game: it wants to know how far the mouse went, not where it is.
     void game(bool on, bool itself = false)
